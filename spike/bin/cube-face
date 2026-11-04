@@ -39,10 +39,11 @@ export CODING_CUBE_FACE CODING_CUBE_SLOT CODING_CUBE_SESSION
 
 cd "${CODING_CUBE_WORKDIR:-/mnt/workspace/work}" 2>/dev/null || cd "$HOME" 2>/dev/null || cd /
 
-# Terminal ids are minted fresh by every herdr server start and are not persisted,
-# so they can only be resolved live, from inside the container.
-TERMINAL_ID="$(/usr/local/bin/cube-wait-face "$FACE")"
+# The face is a whole herdr window that opens on its Face N tab, so that tab has to
+# exist first. cube-wait-face returns once the gateway reports it; the id it prints is
+# not needed any more, because the window finds its tab by name.
+/usr/local/bin/cube-wait-face "$FACE" >/dev/null
 
-# exec so leaving the attach ends the shell, matching the 1012 "shell exited"
+# exec so leaving the window ends the shell, matching the 1012 "shell exited"
 # semantics the browser already knows how to handle.
-exec /usr/local/bin/herdr --session default terminal attach "$TERMINAL_ID"
+exec /usr/local/bin/cube-window "$FACE"

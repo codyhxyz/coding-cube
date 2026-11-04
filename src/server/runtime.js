@@ -1,7 +1,6 @@
 import http from 'node:http';
 import { DEFAULT_HOST_ADDRESS, DEFAULT_HOST_PORT } from '../../public/app/connection-config.js';
 import { paths } from './config.js';
-import { ensureCubeWorkspace, isMissingCubeWorkspace, readHerdrState, watchHerdrState } from './herdr-state.js';
 import { createStaticResponder } from './static.js';
 import { TerminalGrid } from './terminal-grid.js';
 import { mountTerminalSocket } from './ws-router.js';
@@ -14,34 +13,10 @@ export function createRuntime(options = {}) {
     shell: options.shell,
     herdr: options.herdr,
     workspace: options.workspace,
+    provision: options.provision,
   });
-  const readState = options.herdr ? async () => {
-    let state;
-    try {
-      state = await readHerdrState(options.herdr, options.workspace);
-    } catch (error) {
-      // Same heal as the terminal grid's fast path: a workspace that vanished
-      // after boot must be recreated, not reported as a 502 forever.
-      if (!isMissingCubeWorkspace(error, options.workspace)) throw error;
-      state = await ensureCubeWorkspace(
-        options.herdr,
-        options.workspace,
-        terminalGrid.cwd,
-        terminalGrid.faceCount,
-      );
-    }
-    terminalGrid.setTargets(state.map(({ terminalId }) => terminalId));
-    return state;
-  } : null;
   const respond = createStaticResponder(
     options.publicRoot || paths.public,
-    readState,
-    options.herdr ? (onChange, onDisconnect) => watchHerdrState(
-      options.herdr,
-      onChange,
-      onDisconnect,
-      options.workspace,
-    ) : null,
     options.webOrigin,
     options.token,
     exposure,

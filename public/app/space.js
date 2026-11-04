@@ -78,8 +78,11 @@ export class SpaceController {
     this.viewport.addEventListener('wheel', (event) => this.#wheel(event), { passive: false });
 
     onPageActivity((active) => this.#setWindowActive(active));
+    // Shift+Escape, not Escape: a focused face is a live terminal, and Escape belongs to
+    // what runs in it — Herdr's menus, an agent's interrupt, vim. Taking it here left all
+    // of them unable to hear the key.
     window.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || this.focused === null) return;
+      if (event.key !== 'Escape' || !event.shiftKey || this.focused === null) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       this.release();
@@ -240,7 +243,7 @@ export class SpaceController {
       return true;
     }
 
-    // Tapping away is the touch equivalent of Escape, which phones do not have.
+    // Tapping away is the touch equivalent of Shift+Escape, which phones do not have.
     if (type === 'end' && !moved && this.focused !== null) {
       this.release();
       return true;

@@ -9,6 +9,8 @@ const ARROWS = { up: 'A', down: 'B', right: 'C', left: 'D' };
 // Keys a soft keyboard cannot produce, for the on-screen accessory row.
 export function accessoryKeyInput(key, { applicationCursorKeys = false } = {}) {
   if (key === 'escape') return '\x1b';
+  // Herdr's prefix. Sticky ctrl then b reaches it too, but every Herdr action starts here.
+  if (key === 'prefix') return '\x02';
   if (key === 'tab') return '\t';
   const arrow = ARROWS[key];
   return arrow ? `\x1b${applicationCursorKeys ? 'O' : '['}${arrow}` : undefined;

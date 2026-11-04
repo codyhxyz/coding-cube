@@ -1,6 +1,7 @@
 import os from 'node:os';
 import pty from 'node-pty';
 import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isMissingCubeWorkspace, MAX_FACE_COUNT, readHerdrState } from './herdr-state.js';
+import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerWindow } from './herdr-window.js';
 import { chooseShell, repairDarwinPtyHelper, resolveExecutable } from './shell.js';
 
 const FACE_MIN = 0;
@@ -15,13 +16,15 @@ const RESIZE_MAGIC = Buffer.from('CUBE');
 const HISTORY_LIMIT = 1_000_000;
 
 export class TerminalGrid {
-  constructor({ cwd, shell, herdr, workspace = DEFAULT_WORKSPACE, faceCount = DEFAULT_FACE_COUNT } = {}) {
+  // provision: false is for a host that provisions the Face tabs itself before any face
+  // can attach (agentcore.js bootstraps them); the grid then only spawns windows.
+  constructor({ cwd, shell, herdr, workspace = DEFAULT_WORKSPACE, faceCount = DEFAULT_FACE_COUNT, provision = true } = {}) {
     repairDarwinPtyHelper();
     this.cwd = cwd || os.homedir();
     this.shell = chooseShell(shell);
     this.herdr = resolveExecutable(herdr);
     this.workspace = workspace;
-    this.targets = [];
+    this.provision = provision;
     this.preparedAt = 0;
     this.workspaceReady = false;
     this.faceCount = clampFaceCount(faceCount).faces;
@@ -29,6 +32,10 @@ export class TerminalGrid {
     this.sessions = new Map();
   }
 
+  // Makes sure every face has a home tab to open on. The Face N tabs are only where each
+  // window starts — see herdr-window.js — but without them a fresh Herdr has one tab and
+  // six windows would open onto the same pane, typing into each other.
+  //
   // The count only ever grows. A browser that widens its cube asks for a face this
   // workspace has never had a tab for, and that request is the whole protocol on the
   // local path — there is no second endpoint to call. Narrowing it again is the
@@ -41,7 +48,7 @@ export class TerminalGrid {
     const wanted = clampFaceCount(Math.max(faceCount, this.faceCount), this.faceCount).faces;
     const grew = wanted > this.faceCount;
     this.faceCount = wanted;
-    if (!this.herdr) return;
+    if (!this.herdr || !this.provision) return;
     // Widening the cube reconnects every face at once, so ten of these arrive together
     // asking for ten different widths. Overlapping them lets a plain snapshot read land
     // between a widening and its result and publish the SHORTER target list, which
@@ -55,11 +62,10 @@ export class TerminalGrid {
   async #prepareOnce(wanted, grew) {
     // A face with no terminal id yet is the one case the throttle must not swallow.
     if (!grew && Date.now() - this.preparedAt < 1000) return;
-    let state;
     try {
-      state = this.workspaceReady && !grew
-        ? await readHerdrState(this.herdr, this.workspace)
-        : await ensureCubeWorkspace(this.herdr, this.workspace, this.cwd, wanted);
+      await (this.workspaceReady && !grew
+        ? readHerdrState(this.herdr, this.workspace)
+        : ensureCubeWorkspace(this.herdr, this.workspace, this.cwd, wanted));
     } catch (error) {
       // The workspace can vanish after a successful provision — closed by hand in
       // HerdR, or a herdr restart that dropped its state. The fast read path then
@@ -68,26 +74,26 @@ export class TerminalGrid {
       // only ever creates; anything else still throws.
       if (!(this.workspaceReady && !grew && isMissingCubeWorkspace(error, this.workspace))) throw error;
       this.workspaceReady = false;
-      state = await ensureCubeWorkspace(this.herdr, this.workspace, this.cwd, wanted);
+      await ensureCubeWorkspace(this.herdr, this.workspace, this.cwd, wanted);
     }
     this.workspaceReady = true;
-    this.setTargets(state.map(({ terminalId }) => terminalId));
-  }
-
-  setTargets(targets) {
-    const previous = this.targets;
-    this.targets = [...targets];
     this.preparedAt = Date.now();
-    for (const session of [...this.sessions.values()]) {
-      if (previous[session.face] && previous[session.face] !== targets[session.face]) this.#closeSession(session);
-    }
   }
 
   async attach(faceValue, slotValue, ws) {
     const face = normalizeInteger(faceValue, FACE_MIN, FACE_MAX);
     const slot = normalizeInteger(slotValue, SLOT_MIN, SLOT_MAX);
-    await this.prepare(face + 1);
-    const session = this.#getSession(face, slot);
+    // A window with no home tab still opens — it is a whole Herdr window, and the person
+    // can go anywhere from it. It just does not aim itself at a tab that is not there.
+    let home = Boolean(this.herdr);
+    try {
+      await this.prepare(face + 1);
+    } catch (error) {
+      if (!this.herdr) throw error;
+      home = false;
+      console.error(`face ${face + 1} opens without a home tab: ${error.message}`);
+    }
+    const session = this.#getSession(face, slot, home);
     if (session.history) send(ws, session.history);
     session.clients.add(ws);
 
@@ -145,46 +151,25 @@ export class TerminalGrid {
     }
   }
 
-  #getSession(face, slot) {
+  #getSession(face, slot, home = false) {
     const id = `${face}.${slot}`;
     const existing = this.sessions.get(id);
     if (existing) return existing;
 
-    // Named rather than spawned with an undefined argument: without this a face whose
-    // tab could not be created reaches node-pty as `herdr terminal attach undefined`,
-    // and the browser is told the shell exited instead of what actually happened.
-    if (this.herdr && !this.targets[face]) throw new Error(`face ${face + 1} has no terminal on this host`);
-
     const env = {
-      ...process.env,
+      ...(this.herdr ? herdrWindowEnv(process.env) : process.env),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       CODING_CUBE_FACE: String(face),
       CODING_CUBE_SLOT: String(slot),
       CODING_CUBE_SESSION: id,
     };
-    for (const key of ['HERDR_ENV', 'HERDR_SOCKET_PATH', 'HERDR_PANE_ID', 'HERDR_TAB_ID']) delete env[key];
 
-    // --takeover is not optional. Closing a socket kills this PTY, but the herdr
-    // side of the attach takes a moment longer to let go, and herdr refuses a
-    // second attach in that window: "terminal <id> already has an attached client;
-    // retry with --takeover". Measured on a live container — reconnecting to a face
-    // with no gap after disconnecting returned 548 bytes of that refusal, the PTY
-    // exited 1, and the socket closed 1012 "shell exited" instead of showing the
-    // terminal. A browser page reload is exactly that sequence, so without this a
-    // refresh reliably kills the face it reloads.
-    //
-    // Takeover is also the right semantics rather than a workaround: the gateway is
-    // the only thing that ever attaches to the cube's terminals, so a client already
-    // holding one is always a stale attach that has not finished dying, never a
-    // second user whose session we would be stealing.
-    //
-    // The flag goes AFTER the terminal id even though `herdr terminal attach --help`
-    // prints `[OPTIONS] <TERMINAL_ID>`. Measured: the documented order makes herdr
-    // exit 2 with "unknown option: term_…" and the face never opens at all.
+    // A whole Herdr client, not `terminal attach` to one pane: the face is a window with
+    // the session's sidebar, tabs and splits in it, and every window keeps its own place.
     const term = pty.spawn(
       this.herdr || this.shell,
-      this.herdr ? ['--session', 'default', 'terminal', 'attach', this.targets[face], '--takeover'] : [],
+      this.herdr ? HERDR_WINDOW_ARGS : [],
       { name: 'xterm-256color', cols: 90, rows: 28, cwd: this.cwd, env },
     );
 
@@ -204,7 +189,18 @@ export class TerminalGrid {
       }
     });
 
+    if (home) {
+      session.stopSteering = steerWindow(face, {
+        onData: (listener) => {
+          const subscription = term.onData(listener);
+          return () => subscription.dispose();
+        },
+        write: (keys) => term.write(keys),
+      });
+    }
+
     term.onExit(({ exitCode, signal }) => {
+      session.stopSteering?.();
       if (this.sessions.get(id) === session) this.sessions.delete(id);
       for (const client of session.clients) {
         send(client, `\r\n\x1b[31mprocess ended (${exitCode ?? signal}); reconnecting…\x1b[0m\r\n`);

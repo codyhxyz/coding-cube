@@ -13,7 +13,6 @@ import {
 } from './connection.js';
 import { airSwipeSupported, createAirSwipe } from './air-swipe.js';
 import { capClipPath, capPadding, capSize, clampFaces, DEFAULT_FACES, FACETS, frontFace, MAX_FACES, MIN_FACES, neighbourFace, setFaceCount } from './facets.js';
-import { herdrMetadata } from './herdr.js';
 import { trackKeyboardInset } from './keyboard-inset.js';
 import { createKeyRow } from './key-row.js';
 import { qrSvg } from './qr.js';
@@ -62,9 +61,6 @@ const wakeElapsed = document.getElementById('wake-elapsed');
 const wakeAction = document.getElementById('wake-action');
 const workspaceLive = document.getElementById('workspace-live');
 const shader = startShader(document.getElementById('shader-field'));
-let herdrEvents;
-let herdrRefreshing = false;
-let herdrRefreshQueued = false;
 const HANDOFF_KEY = 'coding-cube.handoff';
 const SWIPE_HINT_KEY = 'coding-cube.swipe-hint';
 const SWIPE_HINT_TIMES = 3;
@@ -532,13 +528,6 @@ async function connectHost({ requested = false } = {}) {
     setConnectionState('connected');
     showMessage('');
     fleet.attach();
-    herdrEvents?.close();
-    // Herdr state rides the gateway's SSE stream. The cloud reports through /invocations
-    // instead, so there is nothing here to subscribe to.
-    if (!cloud) {
-      herdrEvents = new EventSource(hostHttp('/api/herdr/events'));
-      herdrEvents.addEventListener('message', refreshHerdrState);
-    }
     renderSavedHosts();
     // The QR pairs a phone with this computer. A cloud host's origin is a minter that
     // serves no /api/host/info, so asking it is a console error on every cloud connect
@@ -585,9 +574,6 @@ function setConnectionState(state) {
   if (state === 'demo') lifecycle.update({ cloud: false, error: null, preparing: false, faces: 0 });
   else lifecycle.update({ cloud: host.kind === 'agentcore', connection: state });
   updateBanners();
-  // Only Herdr has a real agent status to report. With ordinary shells there is
-  // nothing to say, and saying "unknown" on every face is noise.
-  if (state !== 'connected') rig.querySelectorAll('[data-agent-status]').forEach((status) => { status.textContent = ''; });
   renderSavedHosts();
 }
 
@@ -675,8 +661,6 @@ function switchHost(origin, options) {
   if (host && host.origin !== previous) {
     fleet.detach();
     fleet.setTransport(transportForHost(host));
-    herdrEvents?.close();
-    herdrEvents = null;
   }
   return host;
 }
@@ -859,8 +843,7 @@ function renderFaces() {
 
     const header = document.createElement('header');
     header.innerHTML = `
-      <span><i></i><strong>${facet.name}</strong><small data-session-label></small></span>
-      <b data-agent-status></b>
+      <span><i></i><strong>${facet.name}</strong></span>
     `;
     const surface = document.createElement('div');
     surface.className = 'terminal-surface';
@@ -881,7 +864,7 @@ function renderPorts() {
     button.dataset.index = String(facet.face + 1).padStart(2, '0');
     button.setAttribute('aria-label', `Focus ${facet.name} terminal`);
     button.setAttribute('aria-pressed', 'false');
-    button.innerHTML = `<span><strong>${facet.name}</strong><small data-session-label></small></span>`;
+    button.innerHTML = `<span><strong>${facet.name}</strong></span>`;
     button.addEventListener('click', () => {
       if (space.focused === facet.face) space.release();
       else space.focus(facet.face);
@@ -990,39 +973,6 @@ async function refreshCameras() {
     swipeCamera.replaceChildren(new Option('Camera list unavailable', ''));
     swipeCamera.disabled = true;
   }
-}
-
-async function refreshHerdrState() {
-  if (herdrRefreshing) {
-    herdrRefreshQueued = true;
-    return;
-  }
-
-  herdrRefreshing = true;
-  do {
-    herdrRefreshQueued = false;
-    try {
-      const response = await fetch(hostHttp('/api/herdr/state'));
-      if (!response.ok) continue;
-
-      for (const { face, snapshot } of await response.json()) {
-        const facet = FACETS.find((item) => item.face === face);
-        const panel = rig.querySelector(`.panel[data-face="${face}"]`);
-        const button = portList.querySelector(`.port-button[data-face="${face}"]`);
-        if (!facet || !panel || !button) continue;
-
-        const metadata = herdrMetadata(snapshot);
-        panel.dataset.agentStatus = metadata.status;
-        panel.querySelector('[data-session-label]').textContent = metadata.label;
-        panel.querySelector('[data-agent-status]').textContent = metadata.status;
-        button.querySelector('[data-session-label]').textContent = `${metadata.label} · ${metadata.status}`;
-        button.setAttribute('aria-label', `Focus ${facet.name} terminal, ${metadata.label}, agent ${metadata.status}`);
-      }
-    } catch {
-      // EventSource reconnects the HerdR event stream.
-    }
-  } while (herdrRefreshQueued);
-  herdrRefreshing = false;
 }
 
 function updatePortState(face) {

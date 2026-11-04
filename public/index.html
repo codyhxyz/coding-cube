@@ -153,7 +153,7 @@
       <!-- Lifecycle changes are announced here, once each, so a screen reader hears
            "Waking" and "Ready" without the elapsed counter talking over typing. -->
       <p class="sr-only" id="workspace-live" role="status" aria-live="polite"></p>
-      <p class="sr-only" id="cube-instructions">Drag to rotate, pinch or use the mouse wheel to zoom, and select a face to focus it. Tap away from the cube, or press Escape, to release it.</p>
+      <p class="sr-only" id="cube-instructions">Drag to rotate, pinch or use the mouse wheel to zoom, and select a face to focus it. Tap away from the cube, or press Shift+Escape, to release it.</p>
       <!-- The panels are built by main.js: how many there are is a setting, so the
            prism cannot be spelled out here. Six is what a user who never touches it
            gets, and terminal-N ids are what TerminalFleet.start() looks for. -->
@@ -164,6 +164,7 @@
       <button type="button" data-key="escape">esc</button>
       <button type="button" data-key="tab">tab</button>
       <button type="button" data-key="ctrl" aria-pressed="false">ctrl</button>
+      <button type="button" data-key="prefix" aria-label="Herdr prefix, control B">^b</button>
       <button type="button" data-key="up" aria-label="Arrow up">↑</button>
       <button type="button" data-key="down" aria-label="Arrow down">↓</button>
       <button type="button" data-key="left" aria-label="Arrow left">←</button>
@@ -176,7 +177,7 @@
       <span>Drag <b>orbit</b></span>
       <span>Scroll <b>depth</b></span>
       <span>Click <b>focus</b></span>
-      <span>Esc <b>release</b></span>
+      <span>⇧Esc <b>release</b></span>
     </footer>
 
     <script type="module" src="/app/main.js"></script>

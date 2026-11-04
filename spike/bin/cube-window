@@ -1,0 +1,71 @@
+#!/usr/local/bin/node
+// Face N's window: a whole herdr client, aimed at its Face N home tab. cube-face execs
+// this once the gateway reports that tab exists.
+//
+// An AgentCore shell is a PTY the platform owns, so nothing outside it can type into the
+// client the way terminal-grid.js does on a local host. This sits between the two: herdr
+// runs in a PTY of its own, every byte passes straight through in both directions, and
+// the steering keys from herdr-window.js are the only thing added.
+//
+// Import-free at the top level for the same reason as cube-wait-face: no extension, no
+// package around it. The gateway's node_modules and src are loaded by absolute path.
+
+const { createRequire } = require('node:module');
+const { StringDecoder } = require('node:string_decoder');
+
+const ROOT = process.env.CODING_CUBE_ROOT || '/opt/coding-cube';
+const HERDR = process.env.CODING_CUBE_HERDR || '/usr/local/bin/herdr';
+
+async function main() {
+  const face = Number(process.argv[2]);
+  if (!Number.isInteger(face) || face < 1 || face > 10) {
+    process.stderr.write('usage: cube-window <1..10>\r\n');
+    process.exit(64);
+  }
+
+  const pty = createRequire(`${ROOT}/package.json`)('node-pty');
+  const { HERDR_WINDOW_ARGS, herdrWindowEnv, steerWindow } = await import(`${ROOT}/src/server/herdr-window.js`);
+
+  const size = () => ({ cols: process.stdout.columns || 90, rows: process.stdout.rows || 28 });
+  const { cols, rows } = size();
+  const child = pty.spawn(HERDR, HERDR_WINDOW_ARGS, {
+    name: process.env.TERM || 'xterm-256color',
+    cols,
+    rows,
+    cwd: process.cwd(),
+    env: herdrWindowEnv(process.env),
+  });
+
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  // A multi-byte character can straddle two reads; the decoder holds the first half back.
+  const input = new StringDecoder('utf8');
+  process.stdin.on('data', (data) => child.write(input.write(data)));
+  process.stdin.resume();
+  child.onData((data) => process.stdout.write(data));
+  process.stdout.on('resize', () => {
+    const next = size();
+    try {
+      child.resize(next.cols, next.rows);
+    } catch {
+      // The client is already gone; onExit is about to end this process.
+    }
+  });
+
+  steerWindow(face - 1, {
+    onData: (listener) => {
+      const subscription = child.onData(listener);
+      return () => subscription.dispose();
+    },
+    write: (keys) => child.write(keys),
+  });
+
+  child.onExit(({ exitCode, signal }) => {
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
+    process.exit(exitCode ?? (signal ? 128 + signal : 1));
+  });
+}
+
+main().catch((error) => {
+  process.stderr.write(`\x1b[31m[cube] cube-window failed: ${error && error.stack ? error.stack : error}\x1b[0m\r\n`);
+  process.exit(1);
+});

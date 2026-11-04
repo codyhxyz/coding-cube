@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { SwipeGate } from '../public/app/air-swipe.js';
-import { herdrMetadata } from '../public/app/herdr.js';
+import { plainLabel } from '../public/app/herdr.js';
 import { accessoryKeyInput, commandKeyInput, commandPromptDirection, ctrlCode, promptLine } from '../public/app/terminal-keys.js';
 import { DEFAULT_AGENTCORE_ORIGIN, DEFAULT_WEB_ORIGIN, mixedContentBlocked, normalizeHostOrigin, pairingUrl, parseFragment } from '../public/app/connection-config.js';
 import {
@@ -56,14 +56,16 @@ import { parseArgs as parseStandaloneArgs } from '../src/server/cloud/standalone
 import {
   clampFaceCount,
   countCubeFaces,
-  cubePaneIds,
   cubeSetupPlan,
   DEFAULT_FACE_COUNT,
   ensureCubeWorkspace,
   MAX_FACE_COUNT,
   MIN_FACE_COUNT,
   selectCubeFaces,
+  sessionPaneIds,
+  watchHerdrState,
 } from '../src/server/herdr-state.js';
+import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys } from '../src/server/herdr-window.js';
 import { browserOriginAllowed } from '../src/server/origin.js';
 import { createRuntime } from '../src/server/runtime.js';
 import { createTailnetIdentity, parseServeIdentity, parseServeStatus, parseStatus, parseWhois } from '../src/server/tailscale.js';
@@ -491,21 +493,14 @@ function readTerminalQr(block) {
   return rows;
 }
 
+// A face is a whole Herdr window that aims itself at its home tab through its own
+// keyboard, because nothing in Herdr's API can aim one client (see herdr-window.js).
+assert.deepEqual(HERDR_WINDOW_ARGS, ['--session', 'default'], 'a face is a whole herdr client on the default session, not one attached pane');
+assert.deepEqual(steerKeys(2), ['\x02', 'g', '/', 'Face 3', '\r'], 'a window finds its home tab with prefix, Go to, search, Enter');
 assert.deepEqual(
-  herdrMetadata({
-    result: {
-      snapshot: {
-        focused_workspace_id: 'w2',
-        focused_tab_id: 'w2:t2',
-        focused_pane_id: 'w2:p2',
-        workspaces: [{ workspace_id: 'w2', label: 'coding-cube', agent_status: 'idle' }],
-        tabs: [{ tab_id: 'w2:t2', label: 'Tests', agent_status: 'blocked' }],
-        panes: [{ pane_id: 'w2:p2', agent_status: 'working' }],
-      },
-    },
-  }),
-  { label: 'Tests', status: 'working' },
-  'focused HerdR metadata should drive each face',
+  Object.keys(herdrWindowEnv({ HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p1', HERDR_SOCKET_PATH: '/x', PATH: '/bin' })),
+  ['PATH'],
+  'herdr refuses to start inside a herdr pane, so a window must not inherit one',
 );
 
 checkSwipeGate();
@@ -557,7 +552,7 @@ try {
   // Anything arriving over a tailnet is remote even though the proxy dials from loopback.
   const forwarded = { 'x-forwarded-for': '100.64.0.5' };
   assert.equal((await fetch(`${httpBase}/health`, { headers: forwarded })).status, 401, 'a forwarded request must pair even without an Origin header');
-  assert.equal((await fetch(`${httpBase}/api/herdr/state`, { headers: forwarded })).status, 401, 'forwarded API access must pair');
+  assert.equal((await fetch(`${httpBase}/api/host/info`, { headers: forwarded })).status, 401, 'forwarded API access must pair');
   assert.equal(
     (await fetch(`${httpBase}/health`, { headers: { ...forwarded, origin: webOrigin, 'tailscale-user-login': 'me@example.com' } })).status,
     200,
@@ -675,7 +670,9 @@ try {
   const main = await fetch(`${httpBase}/app/main.js`);
   assert.equal(main.status, 200, 'main client should be served');
   const mainSource = await main.text();
-  assert.match(mainSource, /new EventSource\(hostHttp\('\/api\/herdr\/events'\)\)/, 'the UI should subscribe to HerdR events');
+  // Each face is a whole Herdr window with its own sidebar and tab bar, so nothing over
+  // the cube restates which tab it is on — it could only ever be the one it opened on.
+  assert.doesNotMatch(mainSource, /api\/herdr/, 'a face shows its own window; the page does not narrate Herdr state over it');
   assert.match(mainSource, /space\.bind\(\);\s*connectHost\(\);/, 'every device should try to reach a host');
   assert.doesNotMatch(mainSource, /pointer: fine/, 'phones must not be excluded from pairing');
   assert.match(mainSource, /await fleet\.transport\.probe\(\)/, 'main should delegate reachability to the selected transport');
@@ -980,7 +977,7 @@ async function checkFaceCount() {
     // /ping judges panes, and a hidden pane can still hold a working agent. Scoping
     // sleep to the visible faces would make shrinking the cube a way to sleep a
     // microVM out from under an agent that is mid-task.
-    assert.equal(cubePaneIds(envelope).length, 10, 'hidden faces must stay inside the scope that keeps the machine awake');
+    assert.equal(sessionPaneIds(envelope).length, 10, 'hidden faces must stay inside the scope that keeps the machine awake');
     // One hidden face whose pane died must not take the six visible ones down with it.
     const broken = { result: { snapshot: { ...envelope.result.snapshot, panes: envelope.result.snapshot.panes.filter(({ tab_id }) => tab_id !== 'w1:t8') } } };
     assert.equal(countCubeFaces(broken), 7, 'a face missing its pane ends the count instead of poisoning the snapshot');
@@ -1029,36 +1026,10 @@ async function checkFaceCount() {
     { workspaceId: 'w1', renameTabId: null, createFaces: [] },
     'a decorated workspace is the cube\'s own workspace, not a reason to build another one',
   );
-  assert.equal(
-    herdrMetadata({
-      result: {
-        snapshot: {
-          focused_tab_id: 'w1:t1',
-          workspaces: [{ workspace_id: 'w1', label: '[1] Coding Cube', number: 1 }],
-          tabs: [{ tab_id: 'w1:t1', label: '[1] Face 1', number: 1 }],
-          panes: [],
-        },
-      },
-    }).label,
-    'Face 1',
-    'the name under a face is the one it was given, not herdr\'s keyboard hint',
-  );
+  assert.equal(plainLabel({ label: '[1] Face 1', number: 1 }), 'Face 1', 'a face\'s tab is matched by the name it was given, not herdr\'s keyboard hint');
   // A name somebody really chose keeps its brackets: the prefix is only ever stripped
   // when it is that tab's own number.
-  assert.equal(
-    herdrMetadata({
-      result: {
-        snapshot: {
-          focused_tab_id: 'w1:t1',
-          workspaces: [],
-          tabs: [{ tab_id: 'w1:t1', label: '[3] notes', number: 1 }],
-          panes: [],
-        },
-      },
-    }).label,
-    '[3] notes',
-    'a bracketed name a human chose must survive',
-  );
+  assert.equal(plainLabel({ label: '[3] notes', number: 1 }), '[3] notes', 'a bracketed name a human chose must survive');
   assert.doesNotMatch(
     await readFile('src/server/herdr-state.js', 'utf8'),
     /'tab',\s*'close'/,
@@ -1383,13 +1354,17 @@ async function checkHerdrStateEndpoint() {
       number: face + 1,
       agent_status: 'unknown',
     })),
-    panes: Array.from({ length: 6 }, (_, face) => ({
-      pane_id: `w9:p${face + 1}`,
-      tab_id: `w9:t${face + 1}`,
-      workspace_id: 'w9',
-      terminal_id: `term-${face}`,
-      agent_status: 'unknown',
-    })),
+    panes: [
+      ...Array.from({ length: 6 }, (_, face) => ({
+        pane_id: `w9:p${face + 1}`,
+        tab_id: `w9:t${face + 1}`,
+        workspace_id: 'w9',
+        terminal_id: `term-${face}`,
+        agent_status: 'unknown',
+      })),
+      // A tab somebody opened from a window, outside the cube's workspace.
+      { pane_id: 'w3:p1', tab_id: 'w3:t1', workspace_id: 'w3', terminal_id: 'term-elsewhere', agent_status: 'working' },
+    ],
     layouts: Array.from({ length: 6 }, (_, face) => ({
       tab_id: `w9:t${face + 1}`,
       workspace_id: 'w9',
@@ -1405,7 +1380,9 @@ async function checkHerdrStateEndpoint() {
       const request = JSON.parse(String(raw).trim());
       assert.equal(request.method, 'events.subscribe');
       assert.ok(request.params.subscriptions.some(({ type }) => type === 'tab.renamed'));
-      assert.equal(request.params.subscriptions.filter(({ type }) => type === 'pane.agent_status_changed').length, 6);
+      // Every pane in the session, not just the Face tabs: a window can open an agent
+      // anywhere, and /ping must hear it.
+      assert.equal(request.params.subscriptions.filter(({ type }) => type === 'pane.agent_status_changed').length, snapshot.panes.length);
       socket.write(`${JSON.stringify({ id: request.id, result: { type: 'subscription_started' } })}\n`);
     });
   });
@@ -1427,8 +1404,8 @@ if [ "$1:$2:$3:$4" = "--session:default:status:server" ]; then
   printf 'status: running\\nsocket: %s\\n' "$CODING_CUBE_TEST_HERDR_SOCKET"
 elif [ "$1:$2:$3:$4" = "--session:default:api:snapshot" ]; then
   cat "$CODING_CUBE_TEST_HERDR_STATE"
-elif [ "$1:$2:$3:$4" = "--session:default:terminal:attach" ]; then
-  printf 'attached:%s:%s\\n' "$5" "$6"
+elif [ "$#" = 2 ] && [ "$1:$2" = "--session:default" ]; then
+  printf 'window:%s\\033[?1049h\\n' "\${HERDR_ENV:-clean}"
   while IFS= read -r line; do printf 'echo:%s:size:%s\\n' "$line" "$(stty size)"; done
 else
   exit 2
@@ -1439,61 +1416,23 @@ fi
     const { host, port } = await runtime.start();
     const httpBase = `http://${host}:${port}`;
     const wsBase = `ws://${host}:${port}`;
-    const response = await fetch(`${httpBase}/api/herdr/state`);
-    assert.equal(response.status, 200, 'canonical Herdr state should be exposed');
-    const state = await response.json();
-    assert.deepEqual(
-      state.map(({ face, session, workspace, tabId, paneId, terminalId, snapshot: envelope }) => ({
-        face,
-        session,
-        workspace,
-        tabId,
-        paneId,
-        terminalId,
-        focusedTab: envelope.result.snapshot.focused_tab_id,
-      })),
-      Array.from({ length: 6 }, (_, face) => ({
-        face,
-        session: 'default',
-        workspace: 'Coding Cube',
-        tabId: `w9:t${face + 1}`,
-        paneId: `w9:p${face + 1}`,
-        terminalId: `term-${face}`,
-        focusedTab: `w9:t${face + 1}`,
-      })),
-      'each face should be derived from one canonical workspace',
-    );
-
     const face = await openPty(wsBase, 2, 0);
-    // The id must come first and --takeover must be present. Both halves are
-    // load-bearing against the real binary: the flag before the id makes herdr exit
-    // 2 with "unknown option", and no flag at all makes a reconnect fail with
-    // "already has an attached client", which is what a browser reload does.
-    await face.waitFor('attached:term-2:--takeover');
+    // A whole herdr client, with no herdr pane context leaking in from whatever spawned
+    // the gateway — herdr refuses to start nested.
+    await face.waitFor('window:clean');
+    // Once it has drawn, it types its own way home: prefix, Go to, search, Enter.
+    await face.waitFor('echo:\x02g/Face 3:size:24 80');
     face.input('cube-probe\r');
     await face.waitFor('echo:cube-probe:size:24 80');
-
-    const events = await fetch(`${httpBase}/api/herdr/events`);
-    assert.equal(events.status, 200, 'HerdR event stream should be exposed');
-    const reader = events.body.getReader();
-    assert.match(new TextDecoder().decode((await reader.read()).value), /data: ready/, 'event stream should subscribe before bootstrapping state');
-    assert.equal(clients.size, 1, 'the cube should watch one canonical HerdR session');
-    clients.values().next().value.write('{"event":"tab_renamed","data":{}}\n');
-    assert.match(new TextDecoder().decode((await reader.read()).value), /data: change/, 'HerdR events should invalidate UI state');
-    clients.values().next().value.write('{"event":"pane_moved","data":{}}\n');
-    assert.match(new TextDecoder().decode((await reader.read()).value), /data: change/, 'replayed topology events should be harmless notifications');
-    assert.equal(runtime.terminalGrid.sessions.size, 1, 'an event alone should not close a working terminal');
-
-    const changedSnapshot = {
-      ...snapshot,
-      panes: snapshot.panes.map((pane, index) => index === 2 ? { ...pane, terminal_id: 'term-2-replaced' } : pane),
-    };
-    await writeFile(statePath, JSON.stringify({ result: { snapshot: changedSnapshot } }));
-    assert.equal((await fetch(`${httpBase}/api/herdr/state`)).status, 200);
-    await waitUntil(() => runtime.terminalGrid.sessions.size === 0);
-    assert.equal(runtime.terminalGrid.sessions.size, 0, 'a verified terminal replacement should detach only its stale proxy');
-    await reader.cancel();
     face.close();
+
+    const seen = [];
+    const stop = await watchHerdrState(executable, () => {}, () => {}, (message) => seen.push(message.event));
+    assert.equal(clients.size, 1, 'the cube should watch one canonical HerdR session');
+    clients.values().next().value.write('{"event":"pane_created","data":{}}\n');
+    await waitUntil(() => seen.length === 1);
+    assert.deepEqual(seen, ['pane_created'], 'a pane opened from a window reaches the caller, which widens the scope');
+    stop();
 
     assert.equal(
       selectCubeFaces({

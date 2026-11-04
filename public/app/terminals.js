@@ -233,6 +233,7 @@ export class TerminalFleet {
       attach = new AttachAddon(ws);
       entry.term.loadAddon(attach);
       this.#sendSize(entry);
+      this.#repaint(entry, ws);
       counted = true;
       this.openCount += 1;
       this.onConnection(this.openCount);
@@ -271,6 +272,20 @@ export class TerminalFleet {
   #sendSize(entry) {
     if (entry.ws?.readyState !== WebSocket.OPEN) return;
     entry.ws.send(this.transport.encodeResize(entry.term.cols, entry.term.rows));
+  }
+
+  // A face is a whole Herdr window, and a socket can rejoin one that has been drawing for
+  // hours: a second device, an AgentCore reattach, or a replay that lost its head. What
+  // reaches this terminal is then a stream of partial updates against a screen it never
+  // saw. One row smaller and back makes Herdr repaint everything and restate its mouse
+  // modes — measured on 0.9.5 — so the face is whole again without knowing its history.
+  // An ordinary shell takes the same two resizes as a no-op.
+  #repaint(entry, ws) {
+    setTimeout(() => {
+      if (entry.ws !== ws || ws.readyState !== WebSocket.OPEN || entry.term.rows <= 8) return;
+      ws.send(this.transport.encodeResize(entry.term.cols, entry.term.rows - 1));
+      setTimeout(() => this.#sendSize(entry), 60);
+    }, 400);
   }
 
 }

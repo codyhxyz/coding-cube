@@ -28,6 +28,7 @@ export function isMissingCubeWorkspace(error, workspaceLabel = DEFAULT_WORKSPACE
 }
 
 const EVENT_TYPES = [
+  'workspace.created',
   'workspace.renamed',
   'workspace.closed',
   'tab.created',
@@ -160,22 +161,17 @@ async function runHerdr(executable, args) {
   return JSON.parse(stdout);
 }
 
-// The only panes /ping may judge. Every other pane in the Herdr server belongs to
-// somebody else's work and must not keep this machine awake.
+// The panes /ping judges: every terminal in the session. A face is a whole Herdr
+// window, so an agent can be running in any tab or workspace someone opened from one —
+// not only in the Face N tabs the windows start on — and every one of them must hold the
+// microVM awake. Hidden faces are covered for the same reason: shrinking the cube closes
+// a window, never a pane.
 //
-// Scoped to the faces that EXIST, not the faces being rendered. Shrinking the cube
-// hides a pane without closing it, and a hidden Face 9 can still hold an agent
-// mid-task; judging only the visible faces would sleep the microVM out from under it.
-export function cubePaneIds(envelope, workspaceLabel = DEFAULT_WORKSPACE) {
-  return selectCubeFaces(envelope, workspaceLabel).map(({ pane }) => pane.pane_id);
-}
-
-// Same scope, from the snapshot a state array already carries, so a caller holding
-// N rendered faces can reach the hidden ones without a second `herdr api snapshot`.
-export function cubePaneScope(state, workspaceLabel = DEFAULT_WORKSPACE) {
-  const envelope = state?.[0]?.snapshot;
-  if (!envelope) return (state ?? []).map(({ paneId }) => paneId);
-  return cubePaneIds(envelope, workspaceLabel);
+// Only meaningful on a host whose Herdr belongs to the cube, which is the container.
+export function sessionPaneIds(envelope) {
+  const snapshot = envelope?.result?.snapshot;
+  if (!snapshot) throw new Error('HerdR snapshot is missing');
+  return snapshot.panes.filter(({ terminal_id }) => terminal_id).map(({ pane_id }) => pane_id);
 }
 
 // How many "Face n" tabs the workspace holds, counting up from 1 and stopping at the
@@ -233,17 +229,11 @@ export function selectCubeFaces(envelope, workspaceLabel = DEFAULT_WORKSPACE, fa
 
 // onEvent receives each event unmodified, because /ping needs the agent_status the
 // 250 ms change debounce throws away.
-export async function watchHerdrState(executable, onChange, onDisconnect, workspaceLabel = DEFAULT_WORKSPACE, onEvent = null, cwd = process.cwd()) {
-  // Every face that exists, hidden ones included: `pane.agent_status_changed` cannot be
-  // subscribed without a pane_id, so a pane left out here is an agent nothing is
-  // watching — which is exactly the blind window that made a healed face sleepable.
-  let state;
-  try {
-    state = await readHerdrState(executable, workspaceLabel);
-  } catch (error) {
-    if (!isMissingCubeWorkspace(error, workspaceLabel)) throw error;
-    state = await ensureCubeWorkspace(executable, workspaceLabel, cwd);
-  }
+export async function watchHerdrState(executable, onChange, onDisconnect, onEvent = null) {
+  // Every pane in the session: `pane.agent_status_changed` cannot be subscribed without a
+  // pane_id, so a pane left out here is an agent nothing is watching. A pane created
+  // after this point arrives as pane.created, and the caller reopens the stream for it.
+  const paneIds = sessionPaneIds(await runHerdr(executable, ['api', 'snapshot']));
   const { stdout } = await execFileAsync(executable, ['--session', 'default', 'status', 'server']);
   const socketPath = stdout.match(/^socket:\s*(.+)$/m)?.[1];
   if (!socketPath) throw new Error('HerdR did not report its default session socket');
@@ -284,7 +274,7 @@ export async function watchHerdrState(executable, onChange, onDisconnect, worksp
       params: {
         subscriptions: [
           ...EVENT_TYPES.map((type) => ({ type })),
-          ...state.map(({ paneId }) => ({ type: 'pane.agent_status_changed', pane_id: paneId })),
+          ...paneIds.map((paneId) => ({ type: 'pane.agent_status_changed', pane_id: paneId })),
         ],
       },
     })}\n`));

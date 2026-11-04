@@ -7,14 +7,13 @@ import { createBusyTracker } from './busy.js';
 import { paths } from './config.js';
 import {
   clampFaceCount,
-  cubePaneIds,
-  cubePaneScope,
   DEFAULT_FACE_COUNT,
   DEFAULT_WORKSPACE,
   ensureCubeWorkspace,
   MAX_FACE_COUNT,
   MIN_FACE_COUNT,
   readHerdrState,
+  sessionPaneIds,
   watchHerdrState,
 } from './herdr-state.js';
 import { createRuntime } from './runtime.js';
@@ -51,9 +50,13 @@ const SWEEP_MS = Number(env.CODING_CUBE_SWEEP_MS || 15_000);
 // window rather than one per signal.
 const RECONCILE_MIN_MS = 3000;
 const RECONCILE_BACKOFF_MAX_MS = 60_000;
-// Events that mean the cube's own shape changed. pane.agent_detected and the
-// rest are far too chatty to reconcile on.
-const REPAIR_EVENTS = new Set(['tab_closed', 'pane_closed', 'workspace_closed']);
+// Events that mean the session's shape changed: a Face tab may need repairing, or a pane
+// someone opened from a window needs adding to the scope /ping judges. pane.agent_detected
+// and the rest are far too chatty to reconcile on.
+const REPAIR_EVENTS = new Set([
+  'tab_closed', 'pane_closed', 'workspace_closed',
+  'tab_created', 'pane_created', 'workspace_created',
+]);
 
 // Measured on the real linux/arm64 binary: herdr ignores HERDR_SOCKET_PATH
 // whenever --session is passed, and every call in this repo passes it. The live
@@ -71,7 +74,8 @@ let state = 'booting';
 let phase = 'start';
 let phases = [];
 let faces = [];
-// Every cube pane that exists, hidden faces included — see loadFaces().
+// Every pane in the session, hidden faces and tabs opened from a window included — see
+// loadFaces().
 let paneScope = [];
 // How many faces the browser last asked for. It survives an eviction only as far as
 // the next /prepare, which carries the count on every call, so a cold microVM boots
@@ -107,6 +111,9 @@ const runtime = createRuntime({
   shell: chooseShell(env.CODING_CUBE_SHELL || env.SHELL),
   herdr: HERDR,
   workspace: WORKSPACE,
+  // Bootstrap provisions the Face tabs, and the grid must not reach for a Herdr server
+  // that has not been started yet: port 8080 has to answer /ping first.
+  provision: false,
   publicRoot: paths.public,
   webOrigin: env.CODING_CUBE_WEB_ORIGIN,
   // Deliberately not readServerOptions(): config.js mints a file-backed pairing
@@ -124,13 +131,6 @@ const runtime = createRuntime({
 });
 
 setAgentCoreRoutes({ ping: () => busy.status(), invoke, face: faceState });
-
-// start() prepares the terminal grid first, and preparing it means talking to a
-// Herdr server bootstrap has not started yet. Port 8080 has to be open before any
-// of that, or AgentCore never sees a /ping and kills the microVM.
-runtime.terminalGrid.setTargets([]);
-const holdGrid = setInterval(() => runtime.terminalGrid.setTargets(runtime.terminalGrid.targets), 500);
-holdGrid.unref?.();
 
 const address = await runtime.start();
 console.log(`coding-cube agentcore gateway is listening at http://${address.host}:${address.port}/`);
@@ -175,7 +175,6 @@ async function runBootstrap() {
   state = 'ready';
   phase = 'ready';
   busy.setReady(true);
-  clearInterval(holdGrid);
   applyPersistence();
   startSupervision();
   await store.appendLog(JSON.stringify({ t: Date.now(), bootMs, mode: store.report().mode, persistence, phases }));
@@ -261,7 +260,7 @@ async function reconcile() {
     const repaired = paneScope.join(',') !== before;
     if (repaired) {
       healing.faceRepairs += 1;
-      warn(`restored the cube workspace (${reasons.join(', ')})`);
+      warn(`pane scope changed (${reasons.join(', ')}); now watching ${paneScope.length} panes`);
     }
 
     // `pane.agent_status_changed` cannot be subscribed to without a pane_id filter,
@@ -497,19 +496,16 @@ function watchSockets(directory) {
 
 // `cube` is whatever a snapshot already produced — ensureCubeWorkspace() returns
 // exactly this shape — so a reconcile costs one herdr call instead of two.
-// setTargets() closes any grid session whose terminal id moved, which is what
-// makes a repaired face reconnect instead of talking to a dead pane.
 async function loadFaces(cube = null) {
   const state = cube ?? await readHerdrState(HERDR, WORKSPACE);
-  // faces[] is the contract: exactly the count the browser asked for, in order.
+  // faces[] is the contract: exactly the count the browser asked for, in order. Each is
+  // the home tab a window opens on (cube-face waits for it), not what the window shows.
   const shown = state.slice(0, faceCount);
-  runtime.terminalGrid.setTargets(shown.map(({ terminalId }) => terminalId));
   faces = shown.map(({ face, tabId, paneId, terminalId }) => ({ face, label: `Face ${face + 1}`, tabId, paneId, terminalId }));
-  // /ping is judged on every pane that EXISTS, not on the ones being rendered. A cube
-  // shrunk from ten to six leaves four panes alive, and an agent in one of them must
-  // still hold the microVM awake — otherwise shrinking the cube silently becomes a way
-  // to sleep a machine out from under a working agent.
-  paneScope = cubePaneScope(state, WORKSPACE);
+  // /ping is judged on every pane that EXISTS, not on the ones being rendered — see
+  // sessionPaneIds(). Shrinking the cube or wandering off in a window must never become
+  // a way to sleep the machine out from under a working agent.
+  paneScope = state[0]?.snapshot ? sessionPaneIds(state[0].snapshot) : shown.map(({ paneId }) => paneId);
   busy.setPaneIds(paneScope);
   return faces;
 }
@@ -557,11 +553,6 @@ function sampleShells() {
     try {
       busy.noteShellOutput();
       session.pty.onData(() => busy.noteShellOutput());
-      // `herdr terminal attach <id>` exiting means that pane is gone, and it is
-      // the one signal for a dead face that costs nothing and arrives at once —
-      // herdr itself broadcasts no event for it. Only covers faces a browser is
-      // attached to; the sweep covers the rest.
-      session.pty.onExit(() => requestReconcile('face-detached'));
     } catch (error) {
       warn(`could not observe terminal ${session.id}: ${error.message}`);
     }
@@ -585,14 +576,14 @@ function openEvents() {
 
 async function runOpenEvents() {
   stopEvents?.();
-  stopEvents = await watchHerdrState(HERDR, () => {}, onEventsLost, WORKSPACE, (message) => {
+  stopEvents = await watchHerdrState(HERDR, () => {}, onEventsLost, (message) => {
     try {
       busy.onEvent(message);
     } catch (error) {
       warn(`busy cache rejected an event: ${error.message}`);
     }
-    // A face's shell exiting makes herdr close the pane and then the tab, and
-    // /ping's scope silently shrinks with it. This is the signal that says so.
+    // A pane closing or opening changes the scope /ping judges, and a Face tab closing
+    // leaves a window with no home to open on. This is the signal that says so.
     const kind = typeof message?.event === 'string' ? message.event.replaceAll('.', '_') : null;
     if (kind && REPAIR_EVENTS.has(kind)) requestReconcile(kind);
   });
@@ -738,9 +729,9 @@ function faceState(number) {
 async function snapshot() {
   const envelope = await runHerdr(['api', 'snapshot']);
   try {
-    busy.setPaneIds(cubePaneIds(envelope, WORKSPACE));
+    busy.setPaneIds(sessionPaneIds(envelope));
   } catch {
-    // The cube workspace does not exist yet; the next seed will scope it.
+    // No snapshot yet; the next seed will scope it.
   }
   return envelope;
 }

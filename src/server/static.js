@@ -36,7 +36,7 @@ function needsPairing(pathname) {
   return pathname === '/health' || pathname.startsWith('/api/');
 }
 
-export function createStaticResponder(publicRoot, readHerdrState, watchHerdrState, webOrigin, token, exposure, tailnet, gatewayOnly = false) {
+export function createStaticResponder(publicRoot, webOrigin, token, exposure, tailnet, gatewayOnly = false) {
   const root = path.resolve(publicRoot);
   const modules = path.resolve(root, '..', 'node_modules');
   const vendorFiles = new Map(VENDOR_ASSETS.map(([route, source]) => [route, path.join(modules, source)]));
@@ -84,59 +84,6 @@ export function createStaticResponder(publicRoot, readHerdrState, watchHerdrStat
         tsOrigin: exposure?.tsOrigin || null,
         token: shareToken ? token : null,
       });
-      return;
-    }
-
-    if (requestUrl.pathname === '/api/herdr/state') {
-      if (!readHerdrState) {
-        sendJson(res, 503, { error: 'Herdr is disabled' });
-        return;
-      }
-      try {
-        sendJson(res, 200, await readHerdrState());
-      } catch (error) {
-        sendJson(res, 502, { error: error.message });
-      }
-      return;
-    }
-
-    if (requestUrl.pathname === '/api/herdr/events') {
-      if (!watchHerdrState) {
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-
-      res.writeHead(200, {
-        'content-type': 'text/event-stream; charset=utf-8',
-        'cache-control': 'no-cache',
-        connection: 'keep-alive',
-      });
-      let closed = false;
-      let unsubscribe = () => {};
-      // Proxies (tailscale serve among them) drop idle streams; a comment keeps it warm.
-      const heartbeat = setInterval(() => {
-        if (!closed) res.write(':hb\n\n');
-      }, 25_000);
-      heartbeat.unref?.();
-      req.on('close', () => {
-        closed = true;
-        clearInterval(heartbeat);
-        unsubscribe();
-      });
-
-      try {
-        unsubscribe = await watchHerdrState(
-          () => {
-            if (!closed) res.write('data: change\n\n');
-          },
-          () => res.end(),
-        );
-        if (closed) unsubscribe();
-        else res.write('data: ready\n\n');
-      } catch {
-        if (!closed) res.end();
-      }
       return;
     }
 

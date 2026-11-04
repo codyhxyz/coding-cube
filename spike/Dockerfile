@@ -8,8 +8,8 @@
 
 ARG NODE_VERSION=24.19.0
 ARG NODE_SHA256=01443c1e1a29e531ccad5a46fefa6df490d2189c49f7955904aecdbb0fe86fdc
-ARG HERDR_VERSION=0.8.0
-ARG HERDR_SHA256=f647ac66468d9efbc642fe534fb284468f0aea60641606fc008dfc0d82a3ca87
+ARG HERDR_VERSION=0.9.5
+ARG HERDR_SHA256=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
 # Pinned, not `latest`: node and herdr are already fetched by exact version and
 # checksum, so the agent packages were the only thing that made two builds of the
 # same commit differ. pi matters most — it owns the layout of ~/.pi/agent, which
@@ -192,9 +192,10 @@ COPY src ./src
 COPY public ./public
 COPY spike/bin/ /usr/local/bin/
 COPY spike/config/herdr-config.toml /opt/seed/home/.config/herdr/config.toml
-RUN chmod 0755 /usr/local/bin/cube-face /usr/local/bin/cube-wait-face \
+RUN chmod 0755 /usr/local/bin/cube-face /usr/local/bin/cube-wait-face /usr/local/bin/cube-window \
  && sh -n /usr/local/bin/cube-face \
- && node --check /usr/local/bin/cube-wait-face
+ && node --check /usr/local/bin/cube-wait-face \
+ && node --check /usr/local/bin/cube-window
 
 # Numeric on purpose. A non-numeric USER is half of the documented overlay-mount
 # failure, and a uid split between the gateway and a platform-spawned shell would

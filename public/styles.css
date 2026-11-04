@@ -649,16 +649,7 @@ body.is-dragging { cursor: grabbing; }
 
 .panel header span { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .panel header strong,
-.panel header b,
 .panel header i { flex: none; }
-.panel header span small {
-  overflow: hidden;
-  color: var(--muted);
-  font-weight: 450;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.panel header b { color: var(--muted); font-weight: 700; }
 .panel header i {
   display: inline-block;
   width: 6px;
@@ -666,12 +657,6 @@ body.is-dragging { cursor: grabbing; }
   border-radius: 50%;
   background: var(--muted);
 }
-.panel[data-agent-status="working"] header i { background: var(--accent); }
-.panel[data-agent-status="working"] header b { color: var(--accent); }
-.panel[data-agent-status="blocked"] header i { background: var(--danger); }
-.panel[data-agent-status="blocked"] header b { color: var(--danger); }
-.panel[data-agent-status="done"] header i { background: var(--signal); }
-.panel[data-agent-status="done"] header b { color: var(--signal); }
 
 .terminal-surface {
   position: relative;
@@ -764,14 +749,6 @@ body.is-dragging { cursor: grabbing; }
 }
 .port-button span { display: grid; gap: 3px; min-width: 0; }
 .port-button strong { color: inherit; font-size: 0.76rem; font-weight: 650; }
-.port-button small {
-  overflow: hidden;
-  color: inherit;
-  font: 0.625rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-  opacity: 0.74;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 @media (hover: hover) {
   .port-button:hover { border-color: var(--line); background: var(--surface-raised); color: var(--ink); }
 }
@@ -827,8 +804,7 @@ body.is-dragging { cursor: grabbing; }
   .dock nav { display: flex; width: max-content; }
   .port-button { grid-template-columns: 18px 1fr; width: 96px; }
   .port-button strong { font-size: 0.875rem; }
-  .port-button small { display: none; }
-  .controls { display: none; }
+    .controls { display: none; }
   .status-banner { top: 8px; max-width: calc(100% - 16px); font-size: 0.65rem; }
   .is-terminal-focused .viewport { bottom: calc(var(--kb-inset, 0px) + var(--key-row-h)); }
   /* Shrink the cube to whatever the keyboard leaves; the focused face is already
