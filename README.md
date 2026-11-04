@@ -1,6 +1,6 @@
 # Coding Cube
 
-A rotatable workspace for six shells. It runs with ordinary local shells out of the box and can attach each face to a tab in a persistent Herdr `Coding Cube` workspace.
+A rotatable workspace for six shells. It runs with ordinary local shells out of the box, or makes every face a whole Herdr window onto your running session.
 
 ## Run
 
@@ -27,8 +27,12 @@ CODING_CUBE_HERDR=herdr npm start
 CODING_CUBE_HERDR=herdr CODING_CUBE_WORKSPACE="My Cube" npm start
 ```
 
-Herdr mode idempotently creates the workspace and its `Face 1` through `Face 6`
-tabs when missing. Existing faces and unrelated workspaces or tabs are left alone.
+In Herdr mode each face is a full Herdr client — sidebar, tabs and split panes, mouse
+and keyboard — so a face can go anywhere in the session, and every face keeps its own
+place (Herdr 0.9 or later; 0.8 moves every client together). A face opens on its own
+`Face N` tab in the workspace, which Herdr mode creates idempotently when missing;
+existing tabs and unrelated workspaces are left alone. `ctrl+b` is Herdr's prefix as
+usual, and the phone key row carries a `^b` key for it.
 
 ## In the cloud
 
@@ -67,8 +71,8 @@ CUBE_AWS_PROFILE=coding-cube coding-cloud --runtime-arn arn:aws:bedrock-agentcor
 coding-cloud --face 5                                    # face 1 by default; 1..10
 ```
 
-`--face N` is not a second kind of terminal. It attaches to the same herdr terminal the
-cube's face N shows, so work started here is already on the cube when the cube is next
+`--face N` is not a second kind of terminal. It opens the same Herdr window the cube's
+face N shows, so work started here is already on the cube when the cube is next
 opened — and a face open in a browser cannot also be open here, because AgentCore gives
 one shell id to one client (close 4000). Pick a face the browser is not using.
 
@@ -141,7 +145,7 @@ itself; `spike/README.md` covers that, and `spike/RESULTS.md` is what was measur
 - Move the pointer to nudge the default zero-gravity drift
 - Adjust face opacity, momentum duration, or zero gravity in Settings
 - Choose a webcam and enable Hand control in Settings, then pinch either hand to orbit or pinch both to orbit and zoom
-- Tap away from the cube, or press `Esc`, to release focus
+- Tap away from the cube, or press `Shift+Esc`, to release focus — plain `Esc` belongs to the terminal
 
 ## On a phone
 
@@ -177,7 +181,7 @@ npm start -- --expose
 
 That binds to your tailnet address and prints a link like `http://mymac.tail1234.ts.net:8064/#token=…`. Open it on the phone — the link carries both the address and the pairing code — and you are connected. Nothing else to configure: no certificate, no `tailscale serve`, no port forwarding. `coding-cube pair` finds this address on its own.
 
-Once connected, tap a face to focus it and the keyboard comes up. A key row above the keyboard carries `esc`, `tab`, a sticky `ctrl`, arrows, and paste. Tap away from the cube to release.
+Once connected, tap a face to focus it and the keyboard comes up. A key row above the keyboard carries `esc`, `tab`, a sticky `ctrl`, `^b` (Herdr's prefix), arrows, and paste. Tap away from the cube to release.
 
 To reach terminals through the hosted cube, use Tailscale Serve. The gateway
 stays on loopback while Tailscale provides TLS and authenticated identity:
@@ -190,7 +194,7 @@ CODING_CUBE_HERDR=herdr npm start
 ```
 
 `CODING_CUBE_GATEWAY_ONLY=1` keeps the visual app on the hosted site; that process
-serves only health, Herdr state, events, and terminal WebSockets.
+serves only health and terminal WebSockets.
 
 The hosted cube can then connect without a pairing prompt on devices signed into
 that tailnet. `CODING_CUBE_TAILSCALE_USERS` is an optional comma-separated allowlist;
@@ -205,8 +209,6 @@ interface, never the LAN or public internet.
 ```bash
 npm run smoke
 ```
-
-In Herdr mode, per-face views of the canonical snapshot are available at `GET /api/herdr/state`.
 
 Air swipe is off by default and only offered where WebGPU is. hunch (vendored at `public/vendor/hunch/`) runs EmbeddingGemma 2 in a browser worker to see a raised open hand, and frame differences read the swipe; camera frames never leave the tab. Its 580 MB of weights are downloaded once, from R2 at `models.codyh.xyz`, and kept in Cache Storage. To change what it recognises, edit and rerun `scripts/air-swipe/embed-prompts.py`.
 

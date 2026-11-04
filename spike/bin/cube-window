@@ -7,11 +7,10 @@
 // runs in a PTY of its own, every byte passes straight through in both directions, and
 // the steering keys from herdr-window.js are the only thing added.
 //
-// Import-free at the top level for the same reason as cube-wait-face: no extension, no
-// package around it. The gateway's node_modules and src are loaded by absolute path.
-
-const { createRequire } = require('node:module');
-const { StringDecoder } = require('node:string_decoder');
+// No require and no import statement, only import(): with no extension the file is a
+// CommonJS script in the image (/usr/local/bin has no package.json) and an ES module in
+// the repo (under "type": "module"), and import() is the one form both accept. The
+// gateway's node_modules and src are loaded by absolute path.
 
 const ROOT = process.env.CODING_CUBE_ROOT || '/opt/coding-cube';
 const HERDR = process.env.CODING_CUBE_HERDR || '/usr/local/bin/herdr';
@@ -23,6 +22,8 @@ async function main() {
     process.exit(64);
   }
 
+  const { createRequire } = await import('node:module');
+  const { StringDecoder } = await import('node:string_decoder');
   const pty = createRequire(`${ROOT}/package.json`)('node-pty');
   const { HERDR_WINDOW_ARGS, herdrWindowEnv, steerWindow } = await import(`${ROOT}/src/server/herdr-window.js`);
 
@@ -39,7 +40,12 @@ async function main() {
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   // A multi-byte character can straddle two reads; the decoder holds the first half back.
   const input = new StringDecoder('utf8');
-  process.stdin.on('data', (data) => child.write(input.write(data)));
+  let steer = null;
+  process.stdin.on('data', (data) => {
+    const text = input.write(data);
+    // Held back while the window types its way home — see steerWindow().
+    if (!steer?.typing) child.write(text);
+  });
   process.stdin.resume();
   child.onData((data) => process.stdout.write(data));
   process.stdout.on('resize', () => {
@@ -51,7 +57,7 @@ async function main() {
     }
   });
 
-  steerWindow(face - 1, {
+  steer = steerWindow(face - 1, {
     onData: (listener) => {
       const subscription = child.onData(listener);
       return () => subscription.dispose();

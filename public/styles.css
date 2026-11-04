@@ -625,7 +625,11 @@ body.is-dragging { cursor: grabbing; }
   grid-template-rows: 36px 1fr;
   gap: 8px;
   padding: 9px;
-  overflow: hidden;
+  /* No overflow: hidden. On a preserve-3d element Chrome flattens it, and the flattened
+     face stops being hit-testable: a click on a focused face landed on the viewport and
+     released it (measured, on the live site too). A face is a whole Herdr window now,
+     driven by clicks on its tabs, sidebar and panes, so the click has to arrive. Nothing
+     inside overflows the padding; only the 8px corners were ever clipped. */
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: oklch(0.16 0.016 255 / var(--face-opacity));

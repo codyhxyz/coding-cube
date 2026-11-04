@@ -98,12 +98,17 @@ export class TerminalGrid {
     session.clients.add(ws);
 
     ws.on('message', (raw, isBinary) => {
+      // A window typing its way home owns its keyboard for that half second; see
+      // steerWindow(). A resize still goes through — it is not input.
+      const steering = session.steer?.typing;
       if (!isBinary) {
+        if (steering) return;
         session.pty.write(String(raw));
         return;
       }
 
       if (raw.length !== 8 || !raw.subarray(0, 4).equals(RESIZE_MAGIC)) {
+        if (steering) return;
         session.pty.write(raw.toString('latin1'));
         return;
       }
@@ -190,7 +195,7 @@ export class TerminalGrid {
     });
 
     if (home) {
-      session.stopSteering = steerWindow(face, {
+      session.steer = steerWindow(face, {
         onData: (listener) => {
           const subscription = term.onData(listener);
           return () => subscription.dispose();
@@ -200,7 +205,7 @@ export class TerminalGrid {
     }
 
     term.onExit(({ exitCode, signal }) => {
-      session.stopSteering?.();
+      session.steer?.stop();
       if (this.sessions.get(id) === session) this.sessions.delete(id);
       for (const client of session.clients) {
         send(client, `\r\n\x1b[31mprocess ended (${exitCode ?? signal}); reconnecting…\x1b[0m\r\n`);

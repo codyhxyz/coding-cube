@@ -98,6 +98,7 @@ export class TerminalFleet {
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(host);
+      unscalePointer(host);
       this.#armStickyCtrl(term);
 
       try {
@@ -288,6 +289,54 @@ export class TerminalFleet {
     }, 400);
   }
 
+}
+
+// xterm.js turns a mouse position into a cell by assuming the terminal is drawn at its
+// layout size. A focused face is not: the cube's zoom and perspective still scale it
+// (about 8% at rest), so every click landed further right and lower than it was aimed —
+// measured, a click on Herdr's "Face 4" tab opened the "+" beside it. A face is a whole
+// Herdr window driven by clicks, so the position has to be true. Each mouse event over a
+// scaled terminal is replaced by one at the point it would have had unscaled.
+const POINTER_EVENTS = ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'wheel'];
+const unscaled = new WeakSet();
+
+function unscalePointer(host) {
+  for (const type of POINTER_EVENTS) {
+    host.addEventListener(type, (event) => {
+      if (unscaled.has(event)) return;
+      const screen = host.querySelector('.xterm-screen');
+      if (!screen?.offsetWidth || !screen.offsetHeight) return;
+      const rect = screen.getBoundingClientRect();
+      const scaleX = rect.width / screen.offsetWidth;
+      const scaleY = rect.height / screen.offsetHeight;
+      if (Math.abs(scaleX - 1) < 0.005 && Math.abs(scaleY - 1) < 0.005) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      const init = {
+        bubbles: event.bubbles,
+        cancelable: event.cancelable,
+        composed: event.composed,
+        view: event.view,
+        detail: event.detail,
+        screenX: event.screenX,
+        screenY: event.screenY,
+        clientX: rect.left + (event.clientX - rect.left) / scaleX,
+        clientY: rect.top + (event.clientY - rect.top) / scaleY,
+        ctrlKey: event.ctrlKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+        button: event.button,
+        buttons: event.buttons,
+        relatedTarget: event.relatedTarget,
+      };
+      const copy = event instanceof WheelEvent
+        ? new WheelEvent(type, { ...init, deltaX: event.deltaX, deltaY: event.deltaY, deltaZ: event.deltaZ, deltaMode: event.deltaMode })
+        : new MouseEvent(type, init);
+      unscaled.add(copy);
+      event.target.dispatchEvent(copy);
+    }, true);
+  }
 }
 
 function jumpPrompt(term, prompts, direction) {

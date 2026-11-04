@@ -35,24 +35,42 @@ const SETTLE_MAX_MS = 3000;
 const KEY_GAP_MS = 120;
 
 // Watches a fresh client's output and, once it has drawn its first screen, types the
-// keys that take it home. Returns a function that cancels a steer still pending.
+// keys that take it home. Returns { typing, stop }: while `typing` is true the caller
+// must hold back its viewers' input, and stop() cancels a steer still pending.
 //
 // The alternate screen is the client saying it has taken the terminal; the settle after
 // it waits out the first full paint, so the prefix lands on a client that is listening.
+//
+// Holding input back is not optional. Herdr tracks every mouse motion, and a pointer
+// merely resting over the face moves the Go to picker's selection to the row under it,
+// so Enter opened whatever tab the mouse happened to be on — measured in a browser, where
+// a face sent home to Face 3 landed on Face 5. Nothing headless has a mouse to show it.
 export function steerWindow(face, { onData, write, onDone = () => {} }) {
   let seen = false;
   let settle = null;
   let deadline = null;
   let cancelled = false;
   const keys = steerKeys(face);
+  const control = {
+    typing: false,
+    stop() {
+      cancelled = true;
+      control.typing = false;
+      clearTimeout(settle);
+      clearTimeout(deadline);
+      unsubscribe();
+    },
+  };
 
   const type = (index) => {
     if (cancelled) return;
-    if (index >= keys.length) {
+    write(keys[index]);
+    if (index === keys.length - 1) {
+      // Enter is written: the window is home, and the keyboard is its viewers' again.
+      control.typing = false;
       onDone();
       return;
     }
-    write(keys[index]);
     setTimeout(() => type(index + 1), KEY_GAP_MS).unref?.();
   };
   const go = () => {
@@ -61,6 +79,7 @@ export function steerWindow(face, { onData, write, onDone = () => {} }) {
     clearTimeout(deadline);
     seen = false;
     unsubscribe();
+    control.typing = true;
     type(0);
   };
 
@@ -76,10 +95,5 @@ export function steerWindow(face, { onData, write, onDone = () => {} }) {
     settle.unref?.();
   });
 
-  return () => {
-    cancelled = true;
-    clearTimeout(settle);
-    clearTimeout(deadline);
-    unsubscribe();
-  };
+  return control;
 }
