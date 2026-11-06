@@ -93,6 +93,10 @@ export class TerminalGrid {
       home = false;
       console.error(`face ${face + 1} opens without a home tab: ${error.message}`);
     }
+    // prepare() can take seconds, and a browser that gave up meanwhile has already fired
+    // 'close'. Joining now registers a listener that will never run: the PTY leaks, and in
+    // AgentCore the phantom client keeps /ping reporting a human at the keyboard.
+    if (ws.readyState !== ws.OPEN) return null;
     const session = this.#getSession(face, slot, home);
     if (session.history) send(ws, session.history);
     session.clients.add(ws);

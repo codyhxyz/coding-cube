@@ -121,13 +121,19 @@ export function createBusyTracker({
     else if (holdUntil > now) [busy, reason] = [true, 'hold'];
     else if (inFlight > 0) [busy, reason] = [true, 'invocation'];
     else if (!busy && shells.active) [busy, reason] = [true, 'shell'];
-    else if (!busy && !eventsConnected && now - seededAt > STALE_MS) {
+    else if (!eventsConnected && now - seededAt > STALE_MS) {
       // Nothing has confirmed this cache recently, and reporting Healthy from a
       // stale one hands AgentCore a reason to destroy a working microVM. But the
       // wait is bounded: past the give-up window this is not a blip, it is a
       // cube that cannot answer, and holding it awake only burns money.
+      //
+      // That includes a cache that says a pane is working. It was the last thing herdr
+      // said before it went quiet, and with no events and no seed nothing can ever say
+      // otherwise — so 'pane' skipping this branch held HealthyBusy to maxLifetime. A
+      // person typing is fresh evidence, not cache, and still keeps the cube up.
       forkSoon();
-      [busy, reason] = givenUp(now) ? [false, 'unrecoverable'] : [true, 'stale'];
+      if (givenUp(now)) [busy, reason] = shells.active ? [true, 'shell'] : [false, 'unrecoverable'];
+      else if (!busy) [busy, reason] = [true, 'stale'];
     }
     return { busy, reason, panes: per, shells };
   }

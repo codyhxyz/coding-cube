@@ -22,6 +22,7 @@ import {
   MAX_FACE_COUNT as CANONICAL_MAX_FACE_COUNT,
   MIN_FACE_COUNT as CANONICAL_MIN_FACE_COUNT,
 } from '../public/app/face-count.js';
+import { splitKeys } from '../public/app/local-shell.js';
 import { buildFacets, frontFace, MAX_FACES, neighbourFace } from '../public/app/facets.js';
 import {
   createWorkspaceLifecycle,
@@ -67,6 +68,7 @@ import {
 } from '../src/server/herdr-state.js';
 import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys } from '../src/server/herdr-window.js';
 import { browserOriginAllowed } from '../src/server/origin.js';
+import { createBusyTracker } from '../src/server/busy.js';
 import { createRuntime } from '../src/server/runtime.js';
 import { createTailnetIdentity, parseServeIdentity, parseServeStatus, parseStatus, parseWhois } from '../src/server/tailscale.js';
 import { loadCloudToken, loadOrCreateToken, newToken, rotateToken, saveCloudToken } from '../src/server/token-store.js';
@@ -84,6 +86,7 @@ await checkAwsLoginFailStop();
 await checkRuntimeProvisioningHelper();
 await checkFaceCount();
 await checkHostedMinter();
+await checkStateMachineRegressions();
 
 assert.equal(commandKeyInput({ key: 'ArrowLeft', metaKey: true }), '\x01', 'command-left should move to the start of the shell input');
 assert.equal(commandKeyInput({ key: 'ArrowRight', metaKey: true }), '\x05', 'command-right should move to the end of the shell input');
@@ -790,6 +793,78 @@ async function importTransport() {
 
 // Six faces is a default, not a shape. Everything below is the count being adjustable
 // 6..10 without a user who never touches the setting seeing any difference.
+// Each of these left a first visit dead, untypeable or stuck, or a microVM billing, and
+// each was reproduced before it was fixed.
+async function checkStateMachineRegressions() {
+  // The demo shell typed the tail of Delete/Home/End into the line as text.
+  assert.deepEqual(splitKeys('a\x1b[3~b\x1bOHc\x1b[F\x1bODd'), ['a', 'delete', 'b', 'home', 'c', 'end', '\x1b[D', 'd']);
+  assert.deepEqual(splitKeys('\x1b[1;5C\x1b[200~x\x1b[201~'), ['\x1b[1;5C', '\x1b[200~', 'x', '\x1b[201~'],
+    'an unknown sequence must stay whole so the editor can ignore it');
+
+  // crypto.randomUUID exists only in secure contexts; a plain-http LAN cube threw at load.
+  const { createSessionId } = await importTransport();
+  const randomUUID = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(crypto), 'randomUUID');
+  delete Object.getPrototypeOf(crypto).randomUUID;
+  try {
+    assert.match(createSessionId('cube-'), /^cube-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  } finally {
+    Object.defineProperty(Object.getPrototypeOf(crypto), 'randomUUID', randomUUID);
+  }
+
+  // One click on "This computer" from the website, on a machine running nothing, was
+  // remembered and every later visit opened on "No computer attached.".
+  const data = new Map([['coding-cube.hosts.v1', JSON.stringify({ version: 1, activeOrigin: 'http://127.0.0.1:8064', hosts: {} })]]);
+  const storage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: (key) => data.delete(key) };
+  const previous = Object.fromEntries(['location', 'localStorage', 'sessionStorage', 'history'].map((key) => [key, globalThis[key]]));
+  Object.assign(globalThis, {
+    location: { origin: DEFAULT_WEB_ORIGIN, protocol: 'https:', hash: '', pathname: '/', search: '' },
+    localStorage: storage,
+    sessionStorage: storage,
+    history: { replaceState() {} },
+  });
+  try {
+    const stranger = await import(`../public/app/connection.js?stranger-test=${Date.now()}`);
+    assert.equal(stranger.activeHost().kind, 'agentcore', 'a This-computer that never answered must not outlive the visit');
+    data.set('coding-cube.hosts.v1', JSON.stringify({ version: 1, activeOrigin: 'http://127.0.0.1:8064', hosts: { 'http://127.0.0.1:8064': { lastConnected: 1 } } }));
+    const operator = await import(`../public/app/connection.js?operator-test=${Date.now()}`);
+    assert.equal(operator.activeHost().origin, 'http://127.0.0.1:8064', 'a This-computer that has worked stays the choice');
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+
+  // A cached "working" pane held HealthyBusy to maxLifetime once herdr went quiet for good.
+  let alive = true;
+  const tracker = createBusyTracker({
+    paneIds: ['pane-a'],
+    log: () => {},
+    runSnapshot: async () => {
+      if (!alive) throw new Error('herdr is gone');
+      return { result: { snapshot: { panes: [{ pane_id: 'pane-a', agent_status: 'working' }] } } };
+    },
+  });
+  await tracker.seed();
+  tracker.setReady(true);
+  assert.equal(tracker.report().reason, 'pane');
+  alive = false;
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 6 * 60_000;
+    const late = tracker.report();
+    assert.equal(late.busy, false, 'a working pane nothing has confirmed for the give-up window must not hold the microVM awake');
+    assert.equal(late.reason, 'unrecoverable');
+    tracker.setAttachedShells(1);
+    tracker.noteShellOutput(Date.now());
+    assert.equal(tracker.report().reason, 'shell', 'a person typing is fresh evidence and still keeps it up');
+  } finally {
+    Date.now = realNow;
+    tracker.close?.();
+  }
+}
+
+
 // The Pages Functions are the minter every stranger's browser actually reaches, and until
 // now nothing here loaded them at all: the loopback twin was tested and the deployed one
 // was not. These are the invariants that fail closed, so they are the ones worth a check.

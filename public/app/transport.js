@@ -77,7 +77,19 @@ const encoder = new TextEncoder();
 
 // runtimeSessionId has a 33-character minimum, so a bare UUID is not enough.
 export function createSessionId(prefix = 'cube-spike-') {
-  return validateSessionId(`${prefix}${crypto.randomUUID()}`, RangeError);
+  return validateSessionId(`${prefix}${randomUUID()}`, RangeError);
+}
+
+// crypto.randomUUID exists only in secure contexts, and this runs while main.js is still
+// evaluating: a cube opened over plain http on a LAN address threw here and never built a
+// face. getRandomValues has no such restriction.
+function randomUUID() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /** Today's path, unchanged: a real WebSocket and the 8-byte big-endian CUBE frame. */

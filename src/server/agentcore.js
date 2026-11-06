@@ -575,7 +575,14 @@ function openEvents() {
 }
 
 async function runOpenEvents() {
-  stopEvents?.();
+  // Forget the old stream before awaiting the new one. A deliberate stop never calls
+  // onEventsLost, so if the subscribe below throws, a still-set stopEvents told every later
+  // reconcile the stream was up — and nothing ever reopened it — while eventsConnected
+  // kept /ping's stale-cache guard switched off.
+  const previous = stopEvents;
+  stopEvents = null;
+  busy.setEventsConnected(false);
+  previous?.();
   stopEvents = await watchHerdrState(HERDR, () => {}, onEventsLost, (message) => {
     try {
       busy.onEvent(message);

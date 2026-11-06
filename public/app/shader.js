@@ -69,18 +69,30 @@ const fragmentSource = (derivatives) => `
   }
 `;
 
+// The background is decoration, and it is started while main.js is still evaluating —
+// before a single face exists. A driver that rejects the shader, or a context lost
+// mid-compile, must cost the backdrop and nothing else, never the cube.
 export function startShader(canvas) {
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: true, powerPreference: 'high-performance' });
-  if (!gl) {
+  const none = () => {
     canvas.hidden = true;
     return { setFocus() {}, setOrbit() {} };
+  };
+  const gl = canvas.getContext('webgl', { alpha: false, antialias: true, powerPreference: 'high-performance' });
+  if (!gl) return none();
+  try {
+    return runShader(canvas, gl);
+  } catch (error) {
+    console.warn(`background shader disabled: ${error.message || error}`);
+    return none();
   }
+}
 
+function runShader(canvas, gl) {
   const program = gl.createProgram();
   gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, vertexSource));
   gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, fragmentSource(Boolean(gl.getExtension('OES_standard_derivatives')))));
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'shader link failed');
   gl.useProgram(program);
 
   const buffer = gl.createBuffer();
@@ -144,6 +156,6 @@ function compile(gl, type, source) {
   const shader = gl.createShader(type);
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) || 'shader compile failed');
   return shader;
 }

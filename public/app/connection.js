@@ -167,6 +167,14 @@ function readStore() {
     }
     const migrated = { ...empty, ...parsed, hosts };
     if (!hosts[migrated.activeOrigin]) migrated.activeOrigin = '';
+    // Trying "This computer" from the website once, on a machine that runs nothing, used to
+    // be remembered as the choice: every later visit skipped the demo, opened on "No
+    // computer attached.", and probed loopback on each focus. A visit lands on what last
+    // worked, so an unpaired This-computer that has never answered is not that.
+    const local = hosts[DEFAULT_HOST_ORIGIN];
+    if (hosted && migrated.activeOrigin === DEFAULT_HOST_ORIGIN && !local.token && !local.lastConnected) {
+      migrated.activeOrigin = '';
+    }
     if (legacy) {
       localStorage.setItem(STORE_KEY, JSON.stringify(migrated));
       localStorage.removeItem(LEGACY_STORE_KEY);

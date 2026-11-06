@@ -67,12 +67,17 @@ export function createLocalShell({ term, facet, commands }) {
         line = line.slice(cursor);
         cursor = 0;
         render();
-      } else if (chunk === '\x01') {
+      } else if (chunk === '\x01' || chunk === 'home') {
         cursor = 0;
         render();
-      } else if (chunk === '\x05') {
+      } else if (chunk === '\x05' || chunk === 'end') {
         cursor = line.length;
         render();
+      } else if (chunk === 'delete' || chunk === '\x04') {
+        if (cursor < line.length) {
+          line = line.slice(0, cursor) + line.slice(cursor + 1);
+          render();
+        }
       } else if (chunk === '\x1b[D') {
         if (cursor > 0) { cursor -= 1; render(); }
       } else if (chunk === '\x1b[C') {
@@ -83,7 +88,7 @@ export function createLocalShell({ term, facet, commands }) {
         line = history[historyIndex] || '';
         cursor = line.length;
         render();
-      } else if (chunk >= ' ' && !chunk.startsWith('\x1b')) {
+      } else if (chunk.length === 1 && chunk >= ' ') {
         line = line.slice(0, cursor) + chunk + line.slice(cursor);
         cursor += chunk.length;
         render();
@@ -107,16 +112,34 @@ export function createLocalShell({ term, facet, commands }) {
   };
 }
 
-// Pasted or fast input arrives as one string; escape sequences must stay whole.
-function splitKeys(data) {
+// Pasted or fast input arrives as one string; escape sequences must stay whole, or the
+// tail of one — Delete's `[3~`, Home's `OH` — lands in the line as text. A whole CSI
+// (ESC [ params final), SS3 (ESC O x) or Alt chord (ESC x) is one key, and the ones this
+// editor knows are folded onto a single spelling.
+const KEY_ALIASES = {
+  '\x1bOA': '\x1b[A', '\x1bOB': '\x1b[B', '\x1bOC': '\x1b[C', '\x1bOD': '\x1b[D',
+  '\x1b[H': 'home', '\x1bOH': 'home', '\x1b[1~': 'home', '\x1b[7~': 'home',
+  '\x1b[F': 'end', '\x1bOF': 'end', '\x1b[4~': 'end', '\x1b[8~': 'end',
+  '\x1b[3~': 'delete',
+};
+
+export function splitKeys(data) {
   const keys = [];
   for (let i = 0; i < data.length; i += 1) {
-    if (data[i] === '\x1b' && /[A-D]/.test(data[i + 2] || '') && data[i + 1] === '[') {
-      keys.push(data.slice(i, i + 3));
-      i += 2;
-    } else {
+    if (data[i] !== '\x1b' || i + 1 >= data.length) {
       keys.push(data[i]);
+      continue;
     }
+    let end = i + 1;
+    if (data[end] === '[') {
+      end += 1;
+      while (end < data.length && !/[\x40-\x7e]/.test(data[end])) end += 1;
+    } else if (data[end] === 'O') {
+      end += 1;
+    }
+    const key = data.slice(i, end + 1);
+    keys.push(KEY_ALIASES[key] || key);
+    i = end;
   }
   return keys;
 }

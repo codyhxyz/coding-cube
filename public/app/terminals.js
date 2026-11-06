@@ -242,6 +242,7 @@ export class TerminalFleet {
 
     ws.addEventListener('close', (event) => {
       attach?.dispose();
+      const opened = counted;
       if (counted) {
         counted = false;
         this.openCount = Math.max(0, this.openCount - 1);
@@ -249,21 +250,28 @@ export class TerminalFleet {
       }
       if (entry.ws !== ws) return;
       entry.ws = null;
+      // Whatever went wrong, the face keeps a keyboard: the local shell comes back first and
+      // the reason is printed above its prompt. Writing the reason before reopening the shell
+      // either had the shell's clear-screen erase it, or — when the shell was already up —
+      // wrote it across the line being typed, once a second.
+      this.#openLocalShell(entry);
       if (event.code === 1011) {
         const message = /AWS login required/i.test(event.reason)
           ? 'AWS login required; run `aws login`, then choose Retry'
           : `terminal unavailable${event.reason ? `: ${event.reason}` : ''}; choose Retry to try again`;
-        entry.term.write(`\r\n\x1b[31m${message}\x1b[0m\r\n`);
+        entry.shell.println(`\x1b[31m${message}\x1b[0m`);
+        entry.shell.reprompt();
         return;
       }
-      if (Date.now() - entry.openedAt >= 30_000) entry.failures = 0;
+      // Backoff resets only after a connection that actually held. A face that never opened
+      // has openedAt 0, which read as "held for decades" and pinned every retry at one second.
+      if (opened && Date.now() - entry.openedAt >= 30_000) entry.failures = 0;
       const delay = Math.min(1000 * 2 ** entry.failures++, 60_000);
       // The close reason is the only thing that distinguishes "your credentials expired"
       // from "the network blipped". Dropping it leaves an unfalsifiable retry loop.
       const why = event.reason ? ` (${event.reason})` : event.code ? ` (code ${event.code})` : '';
-      entry.term.write(`\r\n\x1b[33mchannel closed${why}; retrying in ${Math.ceil(delay / 1000)}s…\x1b[0m\r\n`);
-      // Hand the keyboard back so the terminal stays usable while the shell is gone.
-      this.#openLocalShell(entry);
+      entry.shell.println(`\x1b[33mchannel closed${why}; retrying in ${Math.ceil(delay / 1000)}s…\x1b[0m`);
+      entry.shell.reprompt();
       setTimeout(() => {
         if (this.attached && isPageActive() && !entry.ws) this.#connect(entry);
       }, delay);
