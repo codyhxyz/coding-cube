@@ -20,3 +20,48 @@ jobs:
       # The minting Functions still compile for Workers.
       - run: npx --yes wrangler@4 pages functions build --outdir="$RUNNER_TEMP/functions"
         working-directory: site
+
+  # The Pages project has no git integration, so this job is the deploy: every green push to
+  # main ships to codingcube.codyh.xyz. The token can edit Pages on this account and nothing
+  # else ("coding-cube GitHub Actions: Pages deploy" in the Cloudflare dashboard).
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: pages-production
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+      - run: npm ci
+      - id: build
+        run: |
+          node site/build.mjs | tee "$RUNNER_TEMP/build.log"
+          echo "stamp=$(sed -n 's/^Stamped build //p' "$RUNNER_TEMP/build.log")" >> "$GITHUB_OUTPUT"
+      - run: >-
+          npx --yes wrangler@4 pages deploy dist
+          --project-name coding-cube --branch main
+          --commit-hash "$GITHUB_SHA" --commit-message "$(git log -1 --format=%s)"
+        working-directory: site
+      # Shipped means the public page serves this build, not that the upload returned.
+      - name: Live page serves this build
+        env:
+          STAMP: ${{ steps.build.outputs.stamp }}
+        run: |
+          test -n "$STAMP"
+          for attempt in $(seq 1 30); do
+            if curl -fsS "https://codingcube.codyh.xyz/?ci=$GITHUB_SHA" | grep -q "v=$STAMP"; then
+              echo "live: build $STAMP"; exit 0
+            fi
+            sleep 5
+          done
+          echo "codingcube.codyh.xyz is not serving build $STAMP" >&2
+          exit 1

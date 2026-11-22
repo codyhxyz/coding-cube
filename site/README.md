@@ -7,18 +7,20 @@ endpoints a browser needs to reach an AgentCore runtime — the same `/session`,
 Terminals, PTYs, files and Herdr still live in the runtime. Nothing here holds state; the
 Functions sign URLs and forward one `/invocations` call.
 
-## Build
+## Build and deploy
+
+Every push to `main` that passes CI deploys: the `deploy` job in
+`.github/workflows/check.yml` builds, uploads with a Pages-only API token (the
+`CLOUDFLARE_API_TOKEN` repo secret), and fails unless codingcube.codyh.xyz then serves the
+new build stamp. The Pages project itself has no git integration; that job is the only
+thing that ships.
+
+By hand, from a clean checkout of `main`:
 
 ```bash
 npm install            # from the repo root — the build reads root node_modules
-npm --prefix site run build
+npm --prefix site run deploy
 ```
-
-Cloudflare Pages settings:
-
-- Root directory: `site`
-- Build command: `npm run build`
-- Output directory: `dist`
 
 Functions are picked up from `site/functions/` automatically. To check they still compile
 without deploying:

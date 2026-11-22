@@ -224,7 +224,8 @@ interface, never the LAN or public internet.
 ## Verify
 
 ```bash
-npm run check     # site build + smoke + infra/verify.mjs; CI runs the same on every push
+npm run check     # site build + smoke + infra/verify.mjs; CI runs the same on every push,
+                  # and a green push to main deploys the site (site/README.md)
 ```
 
 `npm run smoke` and `node infra/verify.mjs` run the halves on their own.
