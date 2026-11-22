@@ -49,17 +49,29 @@ type Conn interface {
 
 // Grid owns every PTY on this host, keyed by face and slot.
 type Grid struct {
-	cwd       string
 	shell     string
 	herdr     *herdr.Client
 	workspace string
 
 	mu             sync.Mutex
+	cwd            string
 	sessions       map[string]*session
 	targets        []string
 	faceCount      int
 	preparedAt     time.Time
 	workspaceReady bool
+	provisioning   bool
+
+	// onOutput fires for every PTY chunk, onSessionExit when a PTY ends. AgentCore's
+	// /ping needs both: herdr only ever sees agents, so a human reading a build log is
+	// invisible to it, and a face whose shell exits emits no herdr event at all.
+	//
+	// Explicit hooks rather than the JS's approach of walking the session map every
+	// second and monkey-patching each PTY it had not seen before: the callback is set
+	// once at construction and the grid calls it, so there is no sampling window in
+	// which a short-lived session is born and dies unobserved.
+	onOutput      func()
+	onSessionExit func()
 
 	// prepareMu serialises reconciliation. Widening the cube reconnects every face at
 	// once, so ten of these arrive together asking for ten different widths. Overlapping
@@ -75,6 +87,16 @@ type Options struct {
 	Herdr     string // executable name or path; "" disables the herdr path
 	Workspace string
 	FaceCount int
+
+	// OnOutput and OnSessionExit are optional; see the Grid fields of the same name.
+	OnOutput      func()
+	OnSessionExit func()
+
+	// NoProvision starts the grid with herdr provisioning switched off, for the
+	// AgentCore path: port 8080 has to be open before anything talks to a herdr server
+	// that bootstrap has not started yet, or the platform never sees a /ping and kills
+	// the microVM. Bootstrap calls SetProvisioning(true) once herdr is up.
+	NoProvision bool
 }
 
 func NewGrid(opts Options) (*Grid, error) {
@@ -92,11 +114,14 @@ func NewGrid(opts Options) (*Grid, error) {
 	}
 
 	grid := &Grid{
-		cwd:       cwd,
-		shell:     shell.Choose(opts.Shell),
-		workspace: workspace,
-		faceCount: facecount.ClampDefault(faceCount).Faces,
-		sessions:  map[string]*session{},
+		cwd:           cwd,
+		shell:         shell.Choose(opts.Shell),
+		workspace:     workspace,
+		faceCount:     facecount.ClampDefault(faceCount).Faces,
+		sessions:      map[string]*session{},
+		provisioning:  !opts.NoProvision,
+		onOutput:      opts.OnOutput,
+		onSessionExit: opts.OnSessionExit,
 	}
 	if opts.Herdr != "" {
 		resolved := shell.ResolveExecutable(opts.Herdr)
@@ -114,6 +139,45 @@ func (grid *Grid) Herdr() *herdr.Client { return grid.herdr }
 
 func (grid *Grid) Workspace() string { return grid.workspace }
 
+// SetCwd retargets where new shells start. Live sessions keep the directory they were
+// spawned in; the AgentCore bootstrap sets this once the mount decides where work lives.
+func (grid *Grid) SetCwd(cwd string) {
+	grid.mu.Lock()
+	defer grid.mu.Unlock()
+	grid.cwd = cwd
+}
+
+// SetProvisioning enables or disables talking to herdr from Prepare. See Options.NoProvision.
+func (grid *Grid) SetProvisioning(enabled bool) {
+	grid.mu.Lock()
+	defer grid.mu.Unlock()
+	grid.provisioning = enabled
+}
+
+// AttachedClients counts every socket currently watching any face. A face whose browser
+// tab is closed stops holding the microVM open as soon as the count drops.
+func (grid *Grid) AttachedClients() int {
+	grid.mu.Lock()
+	sessions := make([]*session, 0, len(grid.sessions))
+	for _, current := range grid.sessions {
+		sessions = append(sessions, current)
+	}
+	grid.mu.Unlock()
+
+	total := 0
+	for _, current := range sessions {
+		total += current.clientCount()
+	}
+	return total
+}
+
+// Targets reports the terminal id each face currently maps to.
+func (grid *Grid) Targets() []string {
+	grid.mu.Lock()
+	defer grid.mu.Unlock()
+	return append([]string(nil), grid.targets...)
+}
+
 // Prepare reconciles the herdr workspace to at least faceCount faces.
 //
 // The count only ever grows. A browser that widens its cube asks for a face this workspace
@@ -128,9 +192,10 @@ func (grid *Grid) Prepare(ctx context.Context, faceCount int) error {
 	wanted := facecount.Clamp(max(faceCount, grid.faceCount), true, grid.faceCount).Faces
 	grew := wanted > grid.faceCount
 	grid.faceCount = wanted
+	provisioning := grid.provisioning
 	grid.mu.Unlock()
 
-	if grid.herdr == nil {
+	if grid.herdr == nil || !provisioning {
 		return nil
 	}
 
@@ -149,6 +214,10 @@ func (grid *Grid) prepareOnce(ctx context.Context, wanted int, grew bool) error 
 		return nil
 	}
 
+	grid.mu.Lock()
+	cwd := grid.cwd
+	grid.mu.Unlock()
+
 	var state []herdr.Face
 	var err error
 	if ready && !grew {
@@ -163,10 +232,10 @@ func (grid *Grid) prepareOnce(ctx context.Context, wanted int, grew bool) error 
 			grid.mu.Lock()
 			grid.workspaceReady = false
 			grid.mu.Unlock()
-			state, err = grid.herdr.EnsureWorkspace(ctx, grid.workspace, grid.cwd, wanted)
+			state, err = grid.herdr.EnsureWorkspace(ctx, grid.workspace, cwd, wanted)
 		}
 	} else {
-		state, err = grid.herdr.EnsureWorkspace(ctx, grid.workspace, grid.cwd, wanted)
+		state, err = grid.herdr.EnsureWorkspace(ctx, grid.workspace, cwd, wanted)
 	}
 	if err != nil {
 		return err
@@ -332,7 +401,15 @@ func (grid *Grid) session(face, slot int) (*session, error) {
 	grid.sessions[id] = current
 	grid.mu.Unlock()
 
-	go current.pump(func() { grid.forget(current) })
+	go current.pump(grid.onOutput, func() {
+		grid.forget(current)
+		if grid.onSessionExit != nil {
+			// `herdr terminal attach <id>` exiting means that pane is gone, and it is the
+			// one signal for a dead face that costs nothing and arrives at once — herdr
+			// itself broadcasts no event for it.
+			grid.onSessionExit()
+		}
+	})
 	return current, nil
 }
 
@@ -369,8 +446,12 @@ func (grid *Grid) command(face, slot int, id, target string) *exec.Cmd {
 		args = []string{"--session", "default", "terminal", "attach", target, "--takeover"}
 	}
 
+	grid.mu.Lock()
+	cwd := grid.cwd
+	grid.mu.Unlock()
+
 	command := exec.Command(name, args...)
-	command.Dir = grid.cwd
+	command.Dir = cwd
 	command.Env = gridEnv(face, slot, id)
 	return command
 }

@@ -88,7 +88,14 @@ type Client struct {
 
 	mu           sync.Mutex
 	provisioning map[string]*sync.Mutex
+	serverCmd    *exec.Cmd
 }
+
+// jsonBytes and unmarshal keep server.go's PaneScope from importing encoding/json twice
+// under two names; they are the same round-trip the JS did implicitly.
+func jsonBytes(value any) ([]byte, error) { return json.Marshal(value) }
+
+func unmarshal(raw []byte, into any) error { return json.Unmarshal(raw, into) }
 
 func New(executable string) *Client {
 	return &Client{Executable: executable, provisioning: map[string]*sync.Mutex{}}

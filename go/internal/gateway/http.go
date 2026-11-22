@@ -24,6 +24,10 @@ type Server struct {
 	Tailnet     originauth.Identity
 	GatewayOnly bool
 	Grid        *terminal.Grid
+
+	// AgentCore is nil on the local path. When set, the platform contract routes answer
+	// before the pairing gate — see serveAgentCore.
+	AgentCore AgentCoreRoutes
 }
 
 var contentTypes = map[string]string{
@@ -83,8 +87,15 @@ func (server *Server) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 		writer.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+	invocation := server.AgentCore != nil && req.Method == http.MethodPost && requestURL.Path == "/invocations"
+	if req.Method != http.MethodGet && req.Method != http.MethodHead && !invocation {
 		sendText(writer, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	// Before the pairing gate on purpose: the platform is the authenticator, and it cannot
+	// present a pairing code.
+	if server.serveAgentCore(writer, req, requestURL) {
 		return
 	}
 

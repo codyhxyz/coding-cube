@@ -38,6 +38,12 @@ func (s *session) removeClient(conn Conn) bool {
 	return len(s.clients) == 0
 }
 
+func (s *session) clientCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.clients)
+}
+
 func (s *session) snapshotHistory() []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -69,7 +75,7 @@ func (s *session) resize(cols, rows uint16) error {
 // The read loop must never block on a slow socket, or one stalled phone freezes the shell
 // for every other viewer of that face. Each client owns a buffered writer goroutine
 // (see fanoutConn); a client that cannot keep up is dropped rather than throttling the PTY.
-func (s *session) pump(forget func()) {
+func (s *session) pump(onOutput func(), forget func()) {
 	buffer := make([]byte, 32*1024)
 	// node-pty decoded PTY output to a string before handing it over, which buffered
 	// partial UTF-8 sequences across reads. We send text frames too, so a multi-byte rune
@@ -82,6 +88,9 @@ func (s *session) pump(forget func()) {
 			chunk := append(carry, buffer[:count]...)
 			chunk, carry = splitRunes(chunk)
 			if len(chunk) > 0 {
+				if onOutput != nil {
+					onOutput()
+				}
 				s.broadcast(chunk)
 			}
 		}
@@ -92,6 +101,9 @@ func (s *session) pump(forget func()) {
 
 	// Flush anything the shell left mid-rune so the tail is not silently dropped.
 	if len(carry) > 0 {
+		if onOutput != nil {
+			onOutput()
+		}
 		s.broadcast(carry)
 	}
 
