@@ -28,7 +28,7 @@ import {
   toBytes,
   validateSessionId,
   validateShellId,
-} from '../../public/app/agentcore-protocol.js';
+} from '../public/app/agentcore-protocol.js';
 
 export {
   CONNECTION_TTL_MS,
@@ -56,7 +56,7 @@ export {
   toBytes,
   validateSessionId,
   validateShellId,
-} from '../../public/app/agentcore-protocol.js';
+} from '../public/app/agentcore-protocol.js';
 
 const SESSION_ID_PARAM = 'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id';
 const EMPTY_BODY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';

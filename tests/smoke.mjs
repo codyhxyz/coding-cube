@@ -53,7 +53,6 @@ import { mintReply, prepareReply, sessionReply } from '../src/minter-contract.js
 import { VENDOR_ASSETS } from '../src/vendor-assets.js';
 import { readCloudOptions, readServerOptions } from '../src/server/config.js';
 import { createCloudRoutes } from '../src/server/cloud/routes.js';
-import { parseArgs as parseStandaloneArgs } from '../src/server/cloud/standalone.js';
 import {
   clampFaceCount,
   countCubeFaces,
@@ -77,7 +76,7 @@ import {
   encodeResize as encodeHarnessResize,
   encodeStdin as encodeHarnessStdin,
   parseStatusFrame as parseHarnessStatus,
-} from '../spike/harness/shell-client.mjs';
+} from '../src/shell-client.mjs';
 
 await checkHerdrStateEndpoint();
 await checkGatewayOnly();
@@ -147,11 +146,6 @@ assert.equal(parsedCloud.pinSession, true, 'a bare boolean flag should remain ac
 assert.equal(readCloudOptions({}, ['--runtime-arn']), null, 'a bare value option must not become a truthy runtime ARN');
 assert.doesNotThrow(() => readServerOptions(tokenEnv, ['--unknown-option']), 'unknown server options were historically ignored');
 assert.deepEqual(
-  parseStandaloneArgs(['--port=9000', '--allow-file-origin', '--origin', 'https://one.example', '--origin=https://two.example']),
-  { port: '9000', allowFileOrigin: true, origin: 'https://two.example' },
-  'the standalone minter keeps inline/spaced values, bare flags and last-value-wins repeats',
-);
-assert.deepEqual(
   readServerOptions({ ...tokenEnv, CODING_CUBE_TAILSCALE_USERS: 'me@example.com, other@example.com ' }, []).tailscaleUsers,
   ['me@example.com', 'other@example.com'],
   'the optional Tailscale identity allowlist should be configuration, not another login flow',
@@ -188,7 +182,7 @@ const mainSource = await readFile('public/app/main.js', 'utf8');
 assert.match(
   mainSource,
   /resolveCloudBase[\s\S]{0,1600}location\.origin/,
-  'a Cube served by the minter must mint from its own origin, not the standalone port',
+  'a Cube served by the minter must mint from its own origin, not another port',
 );
 // The other half, and the one MULTI_USER.md warns about: the probe must not outvote an
 // operator who pointed the cloud at a specific API. Only the built-in default gets
@@ -1182,7 +1176,7 @@ async function checkRuntimeProvisioningHelper() {
   const attempts = path.join(directory, 'attempts');
   const calls = path.join(directory, 'calls');
   await writeFile(attempts, '0');
-  const helper = fileURLToPath(new URL('../spike/aws/runtime-lib.sh', import.meta.url));
+  const helper = fileURLToPath(new URL('../infra/aws/runtime-lib.sh', import.meta.url));
 
   const runHelper = (body) => new Promise((resolve) => {
     const child = spawn('sh', ['-c', body], {
@@ -1300,25 +1294,29 @@ async function checkAwsLoginFailStop() {
     'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
   ]) delete env[key];
 
+  // The gateway with a runtime ARN is the one minter a machine runs: `npm start`.
   const port = await unusedPort();
-  const child = spawn(process.execPath, [
-    fileURLToPath(new URL('../spike/mint-server.mjs', import.meta.url)),
-    '--runtime-arn',
-    'arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/test',
-    '--port',
-    String(port),
-  ], { env });
+  const pairingCode = newToken();
+  Object.assign(env, {
+    PORT: String(port),
+    CODING_CUBE_OPEN: '0',
+    CODING_CUBE_TOKEN: pairingCode,
+    CODING_CUBE_STATE_DIR: path.join(directory, 'state'),
+    CUBE_RUNTIME_ARN: 'arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/test',
+  });
+  delete env.CUBE_AWS_PROFILE;
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/server/index.js', import.meta.url))], { env });
   let output = '';
   child.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
   child.stderr.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
   const exited = new Promise((resolve) => child.once('exit', resolve));
 
   try {
-    await waitUntil(() => output.includes('mint server on'), 5000);
+    await waitUntil(() => output.includes('cloud   :'), 5000);
     assert.equal(child.exitCode, null, `minter should stay up without credentials:\n${output}`);
     const sessionId = 'cube-test-12345678-1234-1234-1234-123456789012';
     const replies = await Promise.all(Array.from({ length: 6 }, async (_, face) => {
-      const response = await fetch(`http://127.0.0.1:${port}/mint?face=${face}&sessionId=${sessionId}`);
+      const response = await fetch(`http://127.0.0.1:${port}/mint?face=${face}&sessionId=${sessionId}`, { headers: { 'X-Cube-Token': pairingCode } });
       return { status: response.status, body: await response.json() };
     }));
     assert.ok(replies.every(({ status, body }) => status === 503 && body.code === 'AWS_LOGIN_REQUIRED'), 'all concurrent faces should receive an explicit AWS login stop signal');

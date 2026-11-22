@@ -1,7 +1,7 @@
 // SigV4 on node:crypto, so the mint Lambda deploys as a zip of four source files with no
 // npm install, no bundler and no dependency that can drift from what was reviewed. The
 // canonical-request construction here is the one already verified byte-correct against the
-// live service in spike/harness/shell-client.mjs — in particular the double-encoded path,
+// live service in src/shell-client.mjs — in particular the double-encoded path,
 // which is required because the runtime ARN is already percent-encoded in the URI.
 
 import { createHash, createHmac } from 'node:crypto';

@@ -3,7 +3,7 @@
 # marked and gated because it mutates AWS.
 set -eu
 
-REPO_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+REPO_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 IMAGE=${CUBE_IMAGE:-coding-cube-spike:dev}
 CONTAINER=${CUBE_CONTAINER:-coding-cube-spike}
 PORT=${CUBE_PORT:-8080}
@@ -87,7 +87,7 @@ cmd_build() {
   finch build \
     --platform linux/arm64 \
     -t "$IMAGE" \
-    -f "$REPO_ROOT/spike/Dockerfile" \
+    -f "$REPO_ROOT/infra/runtime/Dockerfile" \
     "$REPO_ROOT"
   cmd_size
 }
@@ -119,7 +119,7 @@ cmd_start() {
     "$IMAGE" >/dev/null
   echo "mount: $MOUNT -> /mnt/workspace"
   echo "ping:  curl -s http://127.0.0.1:$PORT/ping"
-  echo "logs:  spike/finch.sh logs"
+  echo "logs:  infra/runtime/finch.sh logs"
 }
 
 # T-04: the same bind mount across a full container replacement is the whole test.
@@ -199,7 +199,7 @@ BANNER
 
 usage() {
   cat <<USAGE
-usage: spike/finch.sh <command>
+usage: infra/runtime/finch.sh <command>
 
   build      build $IMAGE for linux/arm64, then check size and layer count
   size       measure an already-built image against the 2 GB cap

@@ -190,8 +190,8 @@ COPY package.json package-lock.json ./
 COPY --from=builder /opt/coding-cube/node_modules ./node_modules
 COPY src ./src
 COPY public ./public
-COPY spike/bin/ /usr/local/bin/
-COPY spike/config/herdr-config.toml /opt/seed/home/.config/herdr/config.toml
+COPY infra/runtime/bin/ /usr/local/bin/
+COPY infra/runtime/herdr-config.toml /opt/seed/home/.config/herdr/config.toml
 RUN chmod 0755 /usr/local/bin/cube-face /usr/local/bin/cube-wait-face /usr/local/bin/cube-window \
  && sh -n /usr/local/bin/cube-face \
  && node --check /usr/local/bin/cube-wait-face \

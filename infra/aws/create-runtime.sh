@@ -173,7 +173,7 @@ printf '  environment     %s\n' "$ENVIRONMENT"
 printf '\n'
 
 if [ "$IMAGE_EXISTS" = 0 ]; then
-  warn "$IMAGE_URI is not in ECR yet. Push it first (spike/finch.sh push) or the runtime will fail to start."
+  warn "$IMAGE_URI is not in ECR yet. Push it first (infra/runtime/finch.sh push) or the runtime will fail to start."
 fi
 if [ "$MMDS_OK" = 0 ] && [ -n "$RUNTIME_ID" ]; then
   warn 'Enabling MMDSv2 creates a new runtime version, and a version update WIPES managed session storage for every session.'

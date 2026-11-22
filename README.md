@@ -80,9 +80,9 @@ one shell id to one client (close 4000). Pick a face the browser is not using.
 
 Files live on `/mnt/workspace/work`, which is **one filesystem for the whole runtime** —
 a different session id lands in the same files, so there is no way to strand work by
-arriving with the wrong id. It survives sleep and restarts. It does not survive an agent
-runtime version update; that is the redeploy caveat in `spike/README.md`, and it is the
-only thing here that can lose work.
+arriving with the wrong id. It is EFS, so it survives sleep, restarts and image redeploys
+(measured across three runtime versions in `spike/RESULTS.md`). Live processes do not
+survive a redeploy, and nothing written outside `/mnt/workspace` does.
 
 The page is public; the cloud is not. Pair a browser once with
 `https://codingcube.codyh.xyz/#token=<pairing code>` and it stays paired — the same pairing
@@ -96,8 +96,7 @@ server-side has to sign one short-lived shell URL per face per reconnect, and an
 page cannot fetch `127.0.0.1` at all. Any design where the signer lives on your laptop
 makes the website a decoration.
 
-Configuring a deployment is [`site/README.md`](site/README.md) — one Access application
-and three secrets.
+Configuring a deployment is [`site/README.md`](site/README.md) — three secrets.
 
 ### Running the minter locally instead
 
@@ -126,15 +125,33 @@ To create a user that can do exactly two things — invoke that one runtime and 
 shells on it — and store its key in the profile:
 
 ```bash
-sh spike/aws/create-minter-user.sh --dry-run   # read-only; prints the policy
-sh spike/aws/create-minter-user.sh             # asks before it mutates AWS
+sh infra/aws/create-minter-user.sh --dry-run   # read-only; prints the policy
+sh infra/aws/create-minter-user.sh             # asks before it mutates AWS
 ```
 
 It creates nothing else and can delete nothing, which matters because the key sits in
 plaintext in `~/.aws/credentials`. The script prints its own teardown.
 
-`spike/aws/create-runtime.sh`, `create-efs.sh` and `create-egress.sh` build the runtime
-itself; `spike/README.md` covers that, and `spike/RESULTS.md` is what was measured.
+The runtime itself — its image, and `create-runtime.sh`, `create-efs.sh` and
+`create-egress.sh` — is [`infra/runtime/README.md`](infra/runtime/README.md).
+`spike/RESULTS.md` is what was measured before any of it shipped.
+
+## Layout
+
+```
+public/          the cube: everything a browser runs, served as-is
+src/server/      the gateway (`npm start`): PTYs, Herdr, pairing, and the loopback minter
+src/server/agentcore.js  the same gateway's entrypoint inside the cloud microVM
+src/cli/         `coding-cube pair` and `coding-cloud`
+src/shell-client.mjs     AgentCore SigV4 presign + shell protocol; shared by every minter
+src/minter-contract.js   the response shapes every minter returns
+site/            Cloudflare Pages: the public build plus the minting Functions
+infra/runtime/   the cloud image (live)
+infra/aws/       AWS scripts: the live single-operator runtime, and the unrun multi-user plane
+infra/lambda/    the multi-user minter (written, not deployed; see MULTI_USER.md)
+spike/           the AgentCore spike: plan, harnesses, and measured results (history)
+tests/           smoke.mjs, the end-to-end check
+```
 
 ## Controls
 
@@ -144,7 +161,7 @@ itself; `spike/README.md` covers that, and `spike/RESULTS.md` is what was measur
 - Pinch or scroll to zoom
 - Move the pointer to nudge the default zero-gravity drift
 - Adjust face opacity, momentum duration, or zero gravity in Settings
-- Choose a webcam and enable Hand control in Settings, then pinch either hand to orbit or pinch both to orbit and zoom
+- Turn on Air swipe in Settings (where WebGPU is available), raise an open hand, and swipe to move between faces
 - Tap away from the cube, or press `Shift+Esc`, to release focus — plain `Esc` belongs to the terminal
 
 ## On a phone
@@ -207,8 +224,10 @@ interface, never the LAN or public internet.
 ## Verify
 
 ```bash
-npm run smoke
+npm run check     # site build + smoke + infra/verify.mjs; CI runs the same on every push
 ```
+
+`npm run smoke` and `node infra/verify.mjs` run the halves on their own.
 
 Air swipe is off by default and only offered where WebGPU is. hunch (vendored at `public/vendor/hunch/`) runs EmbeddingGemma 2 in a browser worker to see a raised open hand, and frame differences read the swipe; camera frames never leave the tab. Its 580 MB of weights are downloaded once, from R2 at `models.codyh.xyz`, and kept in Cache Storage. To change what it recognises, edit and rerun `scripts/air-swipe/embed-prompts.py`.
 

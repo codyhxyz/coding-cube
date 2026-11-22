@@ -22,7 +22,7 @@ import {
   openShellSession,
   presignShellUrl,
   signRequest,
-} from '../../spike/harness/shell-client.mjs';
+} from '../shell-client.mjs';
 
 // The session id the hosted site derives for its single operator (site/lib/cloud.js).
 // Defaulting to it is what makes this terminal and the website's Cloud face land in one
@@ -62,7 +62,7 @@ function usage() {
     '',
     '  coding-cloud --runtime-arn arn:aws:bedrock-agentcore:us-east-1:ACCOUNT:runtime/NAME-ID',
     '',
-    'spike/aws/create-runtime.sh builds one and prints its ARN.',
+    'infra/aws/create-runtime.sh builds one and prints its ARN.',
   ].join('\n');
 }
 

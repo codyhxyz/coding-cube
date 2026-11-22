@@ -26,7 +26,7 @@ import {
   resolveCredentials,
   resolveWebSocket,
   signRequest,
-} from './shell-client.mjs';
+} from '../../src/shell-client.mjs';
 
 const SESSION_HEADER = 'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id';
 const DEFAULT_REGION = 'us-east-1';

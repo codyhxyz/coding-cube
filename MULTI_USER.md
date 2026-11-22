@@ -1,11 +1,14 @@
 # Multi-user Coding Cube
 
-**Status:** infrastructure written, nothing deployed. Every script in `infra/aws/` and
-`spike/aws/create-user-workspace.sh` prints a plan, refuses on the wrong account, demands a
-typed confirmation and prints its own teardown. None of them has been run.
+**Status:** infrastructure written, nothing deployed. The multi-user scripts — the
+"never run" half of [`infra/README.md`](infra/README.md), including
+`infra/aws/create-user-workspace.sh` — print a plan, refuse on the wrong account, demand a
+typed confirmation and print their own teardown. None of them has been run.
 
-The single-operator path is unchanged and stays unchanged: `spike/mint-server.mjs` on
-loopback, local and Tailscale hosts as they are today. This is additive.
+The single-operator path is unchanged and stays unchanged: the hosted page mints from its
+own origin (`site/functions/`, signing with the key from `infra/aws/create-minter-user.sh`),
+`npm start` with a runtime ARN mints on loopback, and local and Tailscale hosts are as they
+are today. This is additive.
 
 ---
 
@@ -100,7 +103,7 @@ be bound to a target, so it is the only design available. Do not revisit this.
 | Identity | Cognito user pool, invite-only, email sign-in, optional TOTP; public SPA client, PKCE, no secret | `infra/aws/create-identity.sh` |
 | Registry | DynamoDB `coding-cube-workspaces`: `user_id` (HASH) + `workspace_id` (RANGE) -> runtime, access point, role, session | `infra/aws/create-workspace-table.sh` |
 | Mint endpoint | HTTP API with a Cognito JWT authorizer -> Lambda that verifies, looks up, and presigns | `infra/aws/create-mint-api.sh` |
-| Per-user workspace | One EFS access point at `/workspaces/<sub>`, one execution role, one agent runtime, one registry row | `spike/aws/create-user-workspace.sh` |
+| Per-user workspace | One EFS access point at `/workspaces/<sub>`, one execution role, one agent runtime, one registry row | `infra/aws/create-user-workspace.sh` |
 | EFS hardening | File system policy: access-point-scoped mounts only | `infra/aws/harden-efs.sh` |
 | Self-check | 29 offline checks over the signer, the token verifier and the boundary | `node infra/verify.mjs` |
 
@@ -116,7 +119,7 @@ sh infra/aws/create-workspace-table.sh    # -> CUBE_TABLE
 sh infra/aws/create-mint-api.sh           # -> CUBE_MINT_ORIGIN
 sh infra/aws/harden-efs.sh                # then run the two-sided experiment it prints
 aws cognito-idp admin-create-user ...     # invite
-CUBE_USER_EMAIL=... sh spike/aws/create-user-workspace.sh
+CUBE_USER_EMAIL=... sh infra/aws/create-user-workspace.sh
 ```
 
 Every one of them takes `--dry-run`.
@@ -155,7 +158,7 @@ that costs.
 HS256, tampered payloads, foreign issuers, foreign app clients, expired tokens, injected
 `user_id` parameters, traversal in `shellId`, and the cross-user mint. It also proves the
 zero-dependency signer in `infra/lambda/sigv4.mjs` is **byte-identical** to
-`spike/harness/shell-client.mjs`, which is the implementation already verified against the
+`src/shell-client.mjs`, which is the implementation already verified against the
 live service — rewriting a signer is only safe against an oracle.
 
 The Lambda has **no dependencies**. Four `.mjs` files, no `package.json`, no bundler,
@@ -237,7 +240,7 @@ Which restates the finding from the EFS migration: **at one user this architectu
 save money** — the NAT costs about what an always-on `t4g.medium` does. The economics invert
 at two users and are essentially flat from ten onwards.
 
-Two levers, one of them now built. `CUBE_NAT_MODE=instance sh spike/aws/create-egress.sh`
+Two levers, one of them now built. `CUBE_NAT_MODE=instance sh infra/aws/create-egress.sh`
 replaces the gateway with a `t4g.nano` NAT instance: ~$7.40/month all-in, not the ~$3 usually
 quoted, because the instance is $3.07 and its Elastic IP is another $3.65. That still takes
 the fixed line from $32.40 to $7.40 and drops the $0.045/GB processing fee, at the cost of no
@@ -255,7 +258,7 @@ case per user per incident.
 
 **The minter's origin, and an `Authorization` header on the three calls it reaches.**
 
-`http://127.0.0.1:8787` becomes `https://<api-id>.execute-api.us-east-1.amazonaws.com`, and
+The page's own origin (today `site/functions/`) becomes `https://<api-id>.execute-api.us-east-1.amazonaws.com`, and
 requests carry `Authorization: Bearer <Cognito access token>`. Acquiring and refreshing that
 token is the only genuinely new client work — access tokens last 60 minutes while faces
 re-mint every 270 seconds, so outliving one is guaranteed rather than hypothetical.

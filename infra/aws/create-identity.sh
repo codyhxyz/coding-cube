@@ -9,7 +9,7 @@
 # The pool is INVITE ONLY (AllowAdminCreateUserOnly=true) on purpose. Every signup costs an
 # agent runtime out of a quota of 100, so self-service registration would let a stranger
 # exhaust the account. Provisioning is a deliberate second step:
-#   sh spike/aws/create-user-workspace.sh
+#   sh infra/aws/create-user-workspace.sh
 set -eu
 
 REGION="${CUBE_REGION:-us-east-1}"
@@ -159,7 +159,7 @@ cat <<DONE
 
   Then provision their workspace, which is what actually costs an agent runtime:
 
-    CUBE_USER_EMAIL=someone@example.com sh spike/aws/create-user-workspace.sh
+    CUBE_USER_EMAIL=someone@example.com sh infra/aws/create-user-workspace.sh
 
 Teardown - DESTRUCTIVE, deletes every account in the pool:
 

@@ -64,7 +64,7 @@ NAT_TAG="${CUBE_NAT_TAG:-$NAME-nat}"
 NAT_PROBE="${CUBE_NAT_PROBE:-1}"
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-. "$HERE/../../infra/aws/aws-common.sh"
+. "$HERE/aws-common.sh"
 
 # aws_common_parse_dry_run only understands --dry-run, and this script has a second mode.
 MODE=apply
@@ -236,7 +236,7 @@ fi
 emit_user_data() {
   cat <<'UD'
 #!/bin/bash
-# Coding Cube NAT instance. Managed by spike/aws/create-egress.sh - edits here are lost on
+# Coding Cube NAT instance. Managed by infra/aws/create-egress.sh - edits here are lost on
 # the next replacement. Output lands in /var/log/cloud-init-output.log.
 set -eux
 
@@ -363,7 +363,7 @@ PLAN
   Every private subnet has exactly one default route. If this instance is wrong, every cube
   loses the internet at the moment the route flips. Recovery is one command:
 
-    sh spike/aws/create-egress.sh --rollback
+    sh infra/aws/create-egress.sh --rollback
 
 PLAN
 else
@@ -709,7 +709,7 @@ Verify before you walk away - from a shell inside any provisioned cube:
 
 If any of that fails, do not debug it with the cube offline:
 
-  sh spike/aws/create-egress.sh --rollback
+  sh infra/aws/create-egress.sh --rollback
 
 DONE
 
@@ -732,7 +732,7 @@ DONE
 Teardown - stops the recurring charge, and takes the cube's internet with it. Move the route
 off the instance FIRST or you leave a blackhole route behind and no egress at all:
 
-  sh spike/aws/create-egress.sh --rollback      # or point 0.0.0.0/0 somewhere else yourself
+  sh infra/aws/create-egress.sh --rollback      # or point 0.0.0.0/0 somewhere else yourself
   aws ec2 terminate-instances --region $REGION --instance-ids $NAT_INSTANCE
   aws ec2 release-address --region $REGION --allocation-id $NAT_EIP
   # the group will not delete until the terminated instance releases its ENI (~a minute)

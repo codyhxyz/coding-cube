@@ -5,7 +5,7 @@
 // Three things are worth proving before this function holds anyone's workspace open:
 //
 //   1. The zero-dependency SigV4 in infra/lambda/sigv4.mjs is byte-identical to
-//      spike/harness/shell-client.mjs, which is the implementation already verified against
+//      src/shell-client.mjs, which is the implementation already verified against
 //      the live service. Rewriting a signer is only safe against an oracle.
 //   2. The token verifier rejects the forgeries it exists to reject — alg none, alg
 //      substitution, a tampered payload, a foreign issuer, a foreign app client.
@@ -18,7 +18,7 @@ import { EventEmitter } from 'node:events';
 import https from 'node:https';
 import { Readable } from 'node:stream';
 
-import { presignShellUrl as provenPresign, signRequest as provenSign } from '../spike/harness/shell-client.mjs';
+import { presignShellUrl as provenPresign, signRequest as provenSign } from '../src/shell-client.mjs';
 import { buildInvocationsUrl, presignShellUrl, signHeaders } from './lambda/sigv4.mjs';
 
 const REGION = 'us-east-1';

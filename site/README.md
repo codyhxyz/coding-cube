@@ -60,7 +60,7 @@ npx wrangler pages secret put CUBE_AWS_SECRET_ACCESS_KEY --project-name coding-c
 npx wrangler pages secret put CUBE_PAIRING_TOKEN         --project-name coding-cube
 ```
 
-The AWS key is the one from `spike/aws/create-minter-user.sh` — a user that can invoke one
+The AWS key is the one from `infra/aws/create-minter-user.sh` — a user that can invoke one
 runtime and open shells on it, and can create and delete nothing. That matters, because it
 now sits in Cloudflare's secret store rather than your `~/.aws/credentials`.
 
@@ -82,7 +82,7 @@ Teach the client to adopt it first.
 ## Why there is no signer in this directory
 
 `lib/cloud.js` imports `presignShellUrl` and `signRequest` from
-`../../spike/harness/shell-client.mjs` with `signer: 'raw'`. That file is kept free of
+`../../src/shell-client.mjs` with `signer: 'raw'`. That file is kept free of
 top-level `node:` imports precisely so a browser or a Worker can use it, and its `raw` path
 is already pure `crypto.subtle`. It is also the implementation verified byte-correct against
 the live service, and `node infra/verify.mjs` diffs the `raw` branch against the `@smithy`

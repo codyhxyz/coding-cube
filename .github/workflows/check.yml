@@ -1,0 +1,22 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0 # the runtime image's NODE_VERSION
+          cache: npm
+      - run: npm ci
+      # Site build, smoke, and the offline signer/minter checks.
+      - run: npm run check
+      # The minting Functions still compile for Workers.
+      - run: npx --yes wrangler@4 pages functions build --outdir="$RUNNER_TEMP/functions"
+        working-directory: site

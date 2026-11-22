@@ -18,8 +18,8 @@
 # first thing to raise before a real launch.
 #
 # Everything shared is reused, never recreated: the VPC, the NAT, the security group, the
-# filesystem and the container image all come from spike/aws/create-egress.sh,
-# spike/aws/create-efs.sh and spike/finch.sh.
+# filesystem and the container image all come from infra/aws/create-egress.sh,
+# infra/aws/create-efs.sh and infra/runtime/finch.sh.
 set -eu
 
 REGION="${CUBE_REGION:-us-east-1}"
@@ -64,7 +64,7 @@ MIN_CLI="2.34.16"
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 IMAGE_URI="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com/$ECR_REPO:$IMAGE_TAG"
 
-. "$HERE/../../infra/aws/aws-common.sh"
+. "$HERE/aws-common.sh"
 . "$HERE/runtime-lib.sh"
 RUNTIME_FAILURE_HINT=''
 aws_common_parse_dry_run "$@"
@@ -118,11 +118,11 @@ ROLE_ARN="arn:aws:iam::$ACCOUNT:role/$ROLE_NAME"
 need() { if [ "$DRY_RUN" = 1 ]; then warn "$1"; else die "$1"; fi; }
 
 aws_ efs describe-file-systems --file-system-id "$EFS_FS" >/dev/null 2>&1 \
-  || need "filesystem $EFS_FS does not exist. Run spike/aws/create-efs.sh first."
+  || need "filesystem $EFS_FS does not exist. Run infra/aws/create-efs.sh first."
 aws_ ec2 describe-security-groups --group-ids "$SG" >/dev/null 2>&1 \
-  || need "security group $SG does not exist. Run spike/aws/create-efs.sh first."
+  || need "security group $SG does not exist. Run infra/aws/create-efs.sh first."
 aws_ ecr describe-images --repository-name "$ECR_REPO" --image-ids "imageTag=$IMAGE_TAG" >/dev/null 2>&1 \
-  || need "$IMAGE_URI is not in ECR. Push it with spike/finch.sh push."
+  || need "$IMAGE_URI is not in ECR. Push it with infra/runtime/finch.sh push."
 aws_ dynamodb describe-table --table-name "$TABLE" >/dev/null 2>&1 \
   || need "table $TABLE does not exist. Run infra/aws/create-workspace-table.sh first."
 

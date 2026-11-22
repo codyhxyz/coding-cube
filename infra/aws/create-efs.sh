@@ -27,7 +27,7 @@ VPC="${CUBE_VPC:-}"
 SUBNETS="${CUBE_SUBNETS:-}"
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-. "$HERE/../../infra/aws/aws-common.sh"
+. "$HERE/aws-common.sh"
 aws_common_parse_dry_run "$@"
 aws_verify_account
 
@@ -162,7 +162,7 @@ cat <<DONE
 
   Then switch the runtime to VPC mode with the EFS mount:
 
-    sh spike/aws/create-runtime.sh --efs
+    sh infra/aws/create-runtime.sh --efs
 
 Teardown - DESTRUCTIVE, deletes every workspace on the filesystem:
 

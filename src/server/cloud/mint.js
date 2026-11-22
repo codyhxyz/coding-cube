@@ -4,8 +4,7 @@
 // upgrade cannot carry, and presigned URLs live at most 300 seconds — so something
 // server-side has to sign one URL per face per reconnect. This module is that
 // something, and nothing more: it authorizes nobody. Whoever mounts it decides who is
-// allowed to ask (the gateway uses the pairing code; the standalone spike server uses
-// "any process on this machine").
+// allowed to ask (the gateway uses the pairing code).
 //
 // The presign path is also the only one where authorization is *enforceable* later:
 // AgentCore maps no session to any user and there is no IAM condition key for
@@ -39,7 +38,7 @@ import {
   signRequest,
   validateSessionId,
   validateShellId,
-} from '../../../spike/harness/shell-client.mjs';
+} from '../../shell-client.mjs';
 
 export const AWS_LOGIN_REQUIRED = 'AWS_LOGIN_REQUIRED';
 const INVOKE_TIMEOUT_MS = 120_000;

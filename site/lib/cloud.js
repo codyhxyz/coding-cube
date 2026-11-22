@@ -9,7 +9,7 @@
 //
 // Two things this file deliberately does NOT contain:
 //
-//   No signer. spike/harness/shell-client.mjs is kept free of top-level node imports for
+//   No signer. src/shell-client.mjs is kept free of top-level node imports for
 //   exactly this reason, and its `raw` presign path is already pure crypto.subtle. It is the
 //   implementation verified byte-correct against the live service, so importing it is both
 //   less code and the only version that stays correct when the wire format is next corrected.
@@ -21,7 +21,7 @@
 //
 // The credential trade: a long-lived AWS key now lives in Cloudflare's secret store rather
 // than the operator's ~/.aws/credentials. It is the key of the deliberately tiny minter user
-// from spike/aws/create-minter-user.sh — it can invoke one runtime and open shells on it,
+// from infra/aws/create-minter-user.sh — it can invoke one runtime and open shells on it,
 // and can create and delete nothing.
 
 import { clampFaceCount, MAX_FACE_COUNT } from '../../public/app/face-count.js';
@@ -44,7 +44,7 @@ import {
   presignShellUrl,
   signRequest,
   validateSessionId,
-} from '../../spike/harness/shell-client.mjs';
+} from '../../src/shell-client.mjs';
 
 // Already the code the browser treats as "stop retrying, a human must act" — see
 // transport.js. A revoked key in Cloudflare and an expired `aws login` are the same state to

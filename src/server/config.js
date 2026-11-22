@@ -41,8 +41,8 @@ export function readServerOptions(env = process.env, argv = process.argv) {
 }
 
 // The cloud path is off unless a runtime ARN names one, so a plain local user never
-// grows a /mint endpoint. `force` is for the standalone minter, which has no reason
-// to exist with the cloud switched off.
+// grows a /mint endpoint. `force` is for `coding-cloud` (src/cli/cloud-shell.js), which
+// has no reason to exist with the cloud switched off.
 export function readCloudOptions(env = process.env, argv = process.argv, { force = false } = {}) {
   const { values } = parseNodeArgs({
     args: argv,

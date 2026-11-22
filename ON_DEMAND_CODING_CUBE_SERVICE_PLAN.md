@@ -1,5 +1,11 @@
 # On-Demand Coding Cube Service Plan
 
+> **Superseded (2026-11-21).** AgentCore was selected and shipped for one operator: the
+> image is [`infra/runtime/`](infra/runtime/), the minter is `site/functions/`, and what was
+> measured is [`spike/RESULTS.md`](spike/RESULTS.md). Multi-user is designed in
+> [`MULTI_USER.md`](MULTI_USER.md) and not deployed. This plan is kept for its reasoning;
+> the status lines below are as of 2026-08-04 and are not current.
+
 **Status:** discovery and UI planning; AgentCore selected for a compatibility spike; no provisioning backend committed  
 **Updated:** 2026-08-04  
 **Provisioning claims last verified:** 2026-08-04, against AWS documentation, the shipped AgentCore SDKs, and this machine's tooling

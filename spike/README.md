@@ -1,5 +1,12 @@
 # AgentCore spike
 
+> **Status: done, and shipped.** This is the plan and the record of the spike that put the
+> cube on AgentCore; [`RESULTS.md`](RESULTS.md) is what it measured. The image and the
+> scripts it produced are live and now live in [`../infra/runtime/`](../infra/runtime/) and
+> [`../infra/aws/`](../infra/aws/), whose paths are used below. The loopback minter and test
+> page it used for T-16 are gone: `npm start` with a runtime ARN is the local minter, and
+> the hosted cube mints from Cloudflare Pages.
+
 This spike answers one question: can a Coding Cube run as an Amazon Bedrock AgentCore
 Runtime session — six live shells, real agents, files that survive sleep — and what does
 that cost in latency and dollars.
@@ -30,7 +37,7 @@ brew upgrade awscli
 Note what the upgrade does *not* buy: no botocore model contains
 `InvokeAgentRuntimeCommandShell`. It is a raw WebSocket API and will never appear in the
 CLI, and `@aws-sdk/client-bedrock-agentcore` has no command for it either. Shell traffic
-goes through `spike/harness/shell-client.mjs`, the `agentcore` CLI, or the Python
+goes through `src/shell-client.mjs`, the `agentcore` CLI, or the Python
 `bedrock-agentcore` SDK — never `aws bedrock-agentcore ...`.
 
 **2. A container builder for `linux/arm64`.** None of `docker`, `finch`, `podman`, or
@@ -42,7 +49,7 @@ brew install --cask finch    # 1.17.2
 finch vm init && finch vm start
 ```
 
-The no-VM alternative is CodeBuild ARM64 (`spike/aws/codebuild-project.json`,
+The no-VM alternative is CodeBuild ARM64 (`infra/aws/codebuild-project.json`,
 `aws/codebuild/amazonlinux-aarch64-standard:3.0`). It works, but each cycle is minutes
 instead of seconds, and Phase 0 wants many cycles. Use it only if a local VM is off the
 table, or for the final push.
@@ -58,10 +65,10 @@ session storage. Roughly 80% of the spike's risk lives here: node-pty on linux/a
 Herdr bootstrap, six-pane fan-out, restore-after-restart, `/ping` busy logic, image size.
 
 ```bash
-spike/finch.sh build      # also fails loudly above ~1.8 GB, under the 2 GB hard cap
-spike/finch.sh start      # detached; binds 8080, mounts $HOME/.coding-cube-spike/workspace -> /mnt/workspace
+infra/runtime/finch.sh build      # also fails loudly above ~1.8 GB, under the 2 GB hard cap
+infra/runtime/finch.sh start      # detached; binds 8080, mounts $HOME/.coding-cube-spike/workspace -> /mnt/workspace
 node spike/harness/local.mjs                  # T-01, T-02, T-03, T-05, T-06, T-18
-spike/finch.sh restart                        # stop + start against the SAME bind mount
+infra/runtime/finch.sh restart                        # stop + start against the SAME bind mount
 node spike/harness/local.mjs --after-restart  # T-04 reads the baseline the run above wrote
 ```
 
@@ -87,12 +94,12 @@ is cheaper to fix locally.
 ## Phase 1 — AWS
 
 **Every item below either mutates AWS or is a billed invocation. Get explicit approval
-first.** The AWS CLI upgrade is a hard gate: `spike/aws/create-runtime.sh` aborts if
+first.** The AWS CLI upgrade is a hard gate: `infra/aws/create-runtime.sh` aborts if
 `aws --version` is below 2.34.16.
 
 ```bash
-spike/finch.sh push            # ECR repo + push          [MUTATES AWS]
-spike/aws/create-runtime.sh    # IAM role + agent runtime [MUTATES AWS]
+infra/runtime/finch.sh push            # ECR repo + push          [MUTATES AWS]
+infra/aws/create-runtime.sh    # IAM role + agent runtime [MUTATES AWS]
 node spike/harness/agentcore.mjs
 ```
 
@@ -174,33 +181,14 @@ Phase 1 result contradicts this README, the result wins — write the correction
 
 ## Using the Cube against AgentCore (single operator)
 
-The browser now has a second transport. `public/app/terminals.js` no longer hardcodes
-`/ws/pty` — it asks a transport to open each face, and `main.js` picks one from the active
-host's `kind`. Nothing about the Cube itself changed.
+The browser has a second transport. `public/app/terminals.js` does not hardcode `/ws/pty`
+— it asks a transport to open each face, and `main.js` picks one from the active host's
+`kind`.
 
-For one operator there is **no control plane**. `spike/mint-server.mjs` runs on loopback,
-holds your AWS credentials, and signs one short-lived shell URL at a time. A browser cannot
-hold AWS credentials, and loopback is the same trust boundary the Tailscale gateway already
-relies on — so this is the whole of it. It uses the AWS SDK's long-lived credential provider
-and Smithy signer; when `aws login` expires, the minter stays up but the browser stops all
-automatic reconnects. Run `aws login`, then choose **Retry**. Multi-user swaps that origin
-for an authenticated API and changes nothing else in the client.
-
-```sh
-# 1. the minter (holds your AWS credentials; loopback only)
-node spike/mint-server.mjs \
-  --runtime-arn arn:aws:bedrock-agentcore:us-east-1:808175385344:runtime/coding_cube_nat-3RJI162JL3 \
-  --origin "https://codingcube.codyh.xyz,http://127.0.0.1:8064"
-
-# 2. the app
-npm start
-```
-
-Open the Cube, then pick **Cloud (AgentCore)** in Computers. Six faces attach to `face-1`
-… `face-6` on one runtime session.
-
-`--origin` is **comma-separated in a single flag**; passing it twice keeps only the last.
-The query parameter is `sessionId`, not `session`.
+For one operator there is **no control plane**: something holding AWS credentials signs one
+short-lived shell URL per face per reconnect. That is the Pages Functions in `site/` for the
+hosted cube, or `npm start` with `CUBE_RUNTIME_ARN` set for a local one — see the
+top-level README's **In the cloud**.
 
 ### What the client guarantees
 

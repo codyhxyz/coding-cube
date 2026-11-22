@@ -1,8 +1,7 @@
 // The three JSON endpoints a browser needs to reach an AgentCore runtime, with no
-// opinion about who is allowed to call them. Two surfaces mount these: the product
-// gateway (gateway.js, gated by the pairing code) and the standalone spike server
-// (standalone.js, gated by loopback). Keeping the bodies here is what stops the two
-// from drifting.
+// opinion about who is allowed to call them. gateway.js mounts them behind the pairing
+// code; site/lib/cloud.js answers the same paths with the same bodies (via
+// src/minter-contract.js) from Cloudflare Pages.
 
 import { AWS_LOGIN_REQUIRED } from './mint.js';
 

@@ -5,7 +5,7 @@
   "source": {
     "type": "S3",
     "location": "cube-spike-build-808175385344/src.zip",
-    "buildspec": "version: 0.2\n\nphases:\n  pre_build:\n    commands:\n      - aws ecr get-login-password --region \"$AWS_DEFAULT_REGION\" | docker login --username AWS --password-stdin \"$ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com\"\n  build:\n    commands:\n      - docker build --platform linux/arm64 -f spike/Dockerfile -t \"$ECR_REPO:$IMAGE_TAG\" .\n      - SIZE=$(docker image inspect -f '{{.Size}}' \"$ECR_REPO:$IMAGE_TAG\"); echo \"image bytes $SIZE\"; test \"$SIZE\" -lt 1932735283\n      - docker tag \"$ECR_REPO:$IMAGE_TAG\" \"$ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$ECR_REPO:$IMAGE_TAG\"\n      - docker push \"$ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$ECR_REPO:$IMAGE_TAG\"\n"
+    "buildspec": "version: 0.2\n\nphases:\n  pre_build:\n    commands:\n      - aws ecr get-login-password --region \"$AWS_DEFAULT_REGION\" | docker login --username AWS --password-stdin \"$ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com\"\n  build:\n    commands:\n      - docker build --platform linux/arm64 -f infra/runtime/Dockerfile -t \"$ECR_REPO:$IMAGE_TAG\" .\n      - SIZE=$(docker image inspect -f '{{.Size}}' \"$ECR_REPO:$IMAGE_TAG\"); echo \"image bytes $SIZE\"; test \"$SIZE\" -lt 1932735283\n      - docker tag \"$ECR_REPO:$IMAGE_TAG\" \"$ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$ECR_REPO:$IMAGE_TAG\"\n      - docker push \"$ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$ECR_REPO:$IMAGE_TAG\"\n"
   },
   "artifacts": {
     "type": "NO_ARTIFACTS"

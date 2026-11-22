@@ -36,7 +36,7 @@ cat <<PLAN
     Backup           point-in-time recovery ON
     Protection       deletion protection ON
 
-  Item shape written by spike/aws/create-user-workspace.sh:
+  Item shape written by infra/aws/create-user-workspace.sh:
 
     user_id             S  Cognito sub
     workspace_id        S  "default"
@@ -101,7 +101,7 @@ cat <<DONE
   export CUBE_TABLE=$TABLE
 
   Losing this table does not lose any user's files - those are on EFS, addressed by the
-  access point. It loses the mapping, which spike/aws/create-user-workspace.sh can rebuild
+  access point. It loses the mapping, which infra/aws/create-user-workspace.sh can rebuild
   from the access point tags. Point-in-time recovery is on anyway.
 
 Teardown - DESTRUCTIVE, orphans every workspace mapping:

@@ -2,8 +2,9 @@
 # The authorize-then-mint endpoint: IAM role, Lambda, HTTP API with a Cognito JWT authorizer.
 # EVERY STEP MUTATES AWS. Re-running is safe and is also how you redeploy the function.
 #
-# This replaces spike/mint-server.mjs for multi-user. It is the same job — sign one 300-second
-# shell URL per face per reconnect — with the one part the loopback minter does not have:
+# This replaces the single-operator minters (site/functions/, and `npm start` with a runtime
+# ARN) for multi-user. It is the same job — sign one 300-second shell URL per face per
+# reconnect — with the one part those minters do not have:
 # it decides *whose* runtime to sign for, from a verified token rather than from "you can
 # reach 127.0.0.1".
 #
