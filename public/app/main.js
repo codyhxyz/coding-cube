@@ -15,6 +15,7 @@ import { airSwipeSupported, createAirSwipe } from './air-swipe.js';
 import { capClipPath, capPadding, capSize, clampFaces, DEFAULT_FACES, FACETS, frontFace, MAX_FACES, MIN_FACES, neighbourFace, setFaceCount } from './facets.js';
 import { trackKeyboardInset } from './keyboard-inset.js';
 import { createKeyRow } from './key-row.js';
+import { demoCommands } from './local-shell.js';
 import { qrSvg } from './qr.js';
 import { startShader } from './shader.js';
 import { momentumDuration, momentumSliderValue, SpaceController } from './space.js';
@@ -255,7 +256,7 @@ const fleet = new TerminalFleet({
   onCtrlChange(armed) {
     keyRow.setCtrl(armed);
   },
-  commands: shellCommands(),
+  commands: demoCommands(),
 });
 const space = new SpaceController({
   viewport,
@@ -696,17 +697,6 @@ function watchForHost(durationMs = WATCH_FOR_MS) {
 
 // Deliberately tiny. Attaching a computer is the interface's job, not something
 // typed at a prompt, so nothing administrative lives in here.
-function shellCommands() {
-  return {
-    help(_args, { println }) {
-      println('  clear    clear this terminal');
-    },
-    clear(_args, { term }) {
-      term.write('\x1b[2J\x1b[H');
-    },
-  };
-}
-
 function justHandedOff(origin) {
   try {
     const [last, at] = (sessionStorage.getItem(HANDOFF_KEY) || '').split('@');

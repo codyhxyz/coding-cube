@@ -22,7 +22,7 @@ import {
   MAX_FACE_COUNT as CANONICAL_MAX_FACE_COUNT,
   MIN_FACE_COUNT as CANONICAL_MIN_FACE_COUNT,
 } from '../public/app/face-count.js';
-import { splitKeys } from '../public/app/local-shell.js';
+import { createLocalShell, splitKeys } from '../public/app/local-shell.js';
 import { buildFacets, frontFace, MAX_FACES, neighbourFace } from '../public/app/facets.js';
 import {
   createWorkspaceLifecycle,
@@ -794,6 +794,21 @@ async function checkStateMachineRegressions() {
   assert.deepEqual(splitKeys('a\x1b[3~b\x1bOHc\x1b[F\x1bODd'), ['a', 'delete', 'b', 'home', 'c', 'end', '\x1b[D', 'd']);
   assert.deepEqual(splitKeys('\x1b[1;5C\x1b[200~x\x1b[201~'), ['\x1b[1;5C', '\x1b[200~', 'x', '\x1b[201~'],
     'an unknown sequence must stay whole so the editor can ignore it');
+
+  // A stranger's first command was `echo`, and the demo shell answered it in red.
+  {
+    let written = '';
+    let onData = () => {};
+    const term = { write: (text) => { written += text; }, onData: (fn) => { onData = fn; return { dispose() {} }; } };
+    const shell = createLocalShell({ term, facet: { name: 'Fore' } });
+    const typeLine = async (text) => { written = ''; await onData(`${text}\r`); return written; };
+    assert.match(await typeLine('echo "hello there" cube'), /hello there cube/, 'echo should print its arguments');
+    for (const line of ['echo hi', 'ls', 'git status', 'date', 'history', 'help']) {
+      assert.doesNotMatch(await typeLine(line), /\x1b\[31m/, `\`${line}\` must not paint the demo shell red for a first visitor`);
+    }
+    assert.match(await typeLine('history'), /echo hi[\s\S]*git status/, 'history should list what this face typed');
+    shell.dispose();
+  }
 
   // crypto.randomUUID exists only in secure contexts; a plain-http LAN cube threw at load.
   const { createSessionId } = await importTransport();
