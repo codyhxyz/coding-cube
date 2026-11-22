@@ -2,6 +2,41 @@
 
 A rotatable workspace for six shells. It runs with ordinary local shells out of the box and can attach each face to a tab in a persistent Herdr `Coding Cube` workspace.
 
+## Open in a browser
+
+An unpaired visitor gets a browser sandbox automatically. Ghostty, Herdr, Node.js, accounts, and pairing codes are not required.
+
+- **Node workspace:** [WebContainers](https://webcontainers.io/) supplies Node.js, npm, and six independent shells with shared files.
+  Source files save to IndexedDB. After a reload, `npm install` restores dependencies.
+  A second tab uses a temporary copy instead of overwriting the first tab's files.
+- **Portable shell:** If the Node runtime cannot start, [just-bash](https://github.com/vercel-labs/just-bash) supplies file commands, pipes, and shell scripts.
+  It runs in a worker with shared, temporary files. It does not run Node.js, npm, Python, or native programs.
+  Working directories and environment variables persist between commands; functions and aliases stay within each script.
+- **Download files** exports a ZIP from the Node workspace or a TAR from the portable shell.
+  Browser storage is not a backup. Clearing site data removes saved work.
+
+Chromium and compatible WebKit versions run the full workspace. Other versions use the portable shell.
+Restrictive storage settings or blocked runtime downloads can also select the portable shell.
+The Node runtime downloads from StackBlitz, but programs execute in the visitor's tab.
+The portable shell is bundled and served with this site.
+
+The static host must send `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`. The site build supplies both.
+[Commercial WebContainer use requires a license](https://webcontainers.io/enterprise); prototypes do not.
+The portable shell uses Apache-2.0 code.
+
+To check the first-visit experience:
+
+```bash
+npm install
+npx playwright install chromium
+npm run test:browser
+```
+
+This check uses real browser execution, npm downloads, saved files, and failure cases.
+It serves the built files through test interception without deploying the site.
+For the WebKit checks, install that Playwright browser and set `BROWSER=webkit`.
+
 ## Run
 
 ```bash

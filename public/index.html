@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0b0e12" />
-    <meta name="description" content="Six local shells in one spatial workspace." />
+    <meta name="description" content="Six shells in your browser. Run Node.js and npm in one spatial workspace, with nothing to install." />
     <title>Coding Cube — Six shells, one workspace</title>
     <link rel="stylesheet" href="/vendor/xterm.css" />
     <link rel="stylesheet" href="/styles.css" />
@@ -123,6 +123,9 @@
            never had one here. The words are set in main.js because only it knows which. -->
       <p class="status-banner" id="status-banner" aria-live="polite" hidden>
         <span id="status-banner-text">No computer attached.</span>
+        <button type="button" id="sandbox-download" hidden>Download files</button>
+        <button type="button" id="sandbox-shell-download" hidden>Download basic-shell files</button>
+        <a id="sandbox-preview" target="_blank" rel="noopener noreferrer" hidden>Open preview</a>
         <button type="button" id="status-banner-action" popovertarget="connect-panel">Attach</button>
       </p>
       <p class="status-banner status-banner--lost" id="lost-banner" aria-live="assertive" hidden>

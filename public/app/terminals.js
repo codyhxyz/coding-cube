@@ -3,6 +3,7 @@ import { isPageActive } from './activity.js';
 import { createOriginTransport } from './transport.js';
 import { accessoryKeyInput, commandKeyInput, commandPromptDirection, ctrlCode, promptLine } from './terminal-keys.js';
 import { createLocalShell } from './local-shell.js';
+import { createBrowserShell } from './browser-sandbox.js';
 import { FitAddon } from '/vendor/addon-fit.mjs';
 import { WebglAddon } from '/vendor/addon-webgl.mjs';
 import { Terminal } from '/vendor/xterm.mjs';
@@ -52,6 +53,17 @@ export class TerminalFleet {
       const ws = entry.ws;
       entry.ws = null;
       ws?.close();
+      this.#closeLocalShell(entry);
+      this.#openLocalShell(entry);
+    }
+  }
+
+  useBrowserSandbox() {
+    if (this.browserSandbox) return;
+    this.browserSandbox = true;
+    for (const entry of this.entries.values()) {
+      if (entry.ws) continue;
+      this.#closeLocalShell(entry);
       this.#openLocalShell(entry);
     }
   }
@@ -123,6 +135,7 @@ export class TerminalFleet {
     // for a focus() that still carries user activation.
     entry.term.focus();
     setTimeout(() => {
+      if (this.focusedFace !== face || this.entries.get(face) !== entry) return;
       entry.fit.fit();
       entry.term.focus();
       this.#sendSize(entry);
@@ -207,7 +220,8 @@ export class TerminalFleet {
   #openLocalShell(entry) {
     if (entry.shell) return;
     entry.term.write('\x1b[2J\x1b[H');
-    entry.shell = createLocalShell({ term: entry.term, facet: entry.facet, commands: this.commands });
+    const create = this.browserSandbox ? createBrowserShell : createLocalShell;
+    entry.shell = create({ term: entry.term, facet: entry.facet, commands: this.commands });
   }
 
   #closeLocalShell(entry) {
@@ -222,6 +236,7 @@ export class TerminalFleet {
     entry.ws = ws;
 
     ws.addEventListener('open', () => {
+      if (entry.ws !== ws) { ws.close(); return; }
       entry.openedAt = Date.now();
       // The local shell hands the keyboard over to the real one.
       this.#closeLocalShell(entry);

@@ -3,6 +3,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VENDOR_ASSETS } from '../src/vendor-assets.js';
+import '../scripts/build-browser-shell.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -28,6 +29,7 @@ async function stampBuildVersion(directory) {
   for (const name of names) sources.set(name, await readFile(path.join(appDir, name), 'utf8'));
 
   const digest = createHash('sha256');
+  digest.update(await readFile(path.join(root, 'package-lock.json')));
   for (const name of [...names].sort()) digest.update(name).update(sources.get(name));
   digest.update(await readFile(path.join(directory, 'styles.css')));
   const version = digest.digest('hex').slice(0, 12);
@@ -35,7 +37,8 @@ async function stampBuildVersion(directory) {
   // Query strings, not renamed files, so the module graph keeps resolving by path.
   const versioned = (source) => source
     .replace(/(from\s+['"])(\.{0,2}\/[^'"?]+\.m?js)(['"])/g, `$1$2?v=${version}$3`)
-    .replace(/(import\s*\(\s*['"])(\.{0,2}\/[^'"?]+\.m?js)(['"])/g, `$1$2?v=${version}$3`);
+    .replace(/(import\s*\(\s*['"])(\.{0,2}\/[^'"?]+\.m?js)(['"])/g, `$1$2?v=${version}$3`)
+    .replace(/(new URL\(\s*['"])(\.{0,2}\/[^'"?]+\.m?js)(['"]\s*,\s*import\.meta\.url)/g, `$1$2?v=${version}$3`);
 
   for (const name of names) await writeFile(path.join(appDir, name), versioned(sources.get(name)));
 
@@ -48,8 +51,10 @@ async function stampBuildVersion(directory) {
 }
 
 await writeFile(path.join(dist, '_headers'), `/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
   X-Content-Type-Options: nosniff
-  Referrer-Policy: no-referrer
+  Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(self)
   Cache-Control: no-cache
 

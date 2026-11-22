@@ -156,6 +156,8 @@ export function createStaticResponder(publicRoot, readHerdrState, watchHerdrStat
     try {
       const file = await fs.readFile(filePath);
       res.writeHead(200, {
+        'cross-origin-opener-policy': 'same-origin',
+        'cross-origin-embedder-policy': 'require-corp',
         'content-type': contentTypes.get(path.extname(filePath)) || 'application/octet-stream',
         'cache-control': 'no-store',
       });

@@ -503,13 +503,14 @@ body.is-dragging { cursor: grabbing; }
   gap: 6px;
   align-items: center;
   justify-content: center;
+  width: max-content;
   max-width: calc(100% - 24px);
   margin: 0;
   padding: 8px 10px;
   border-radius: 5px;
   background: var(--chrome);
   color: var(--muted);
-  font: 0.7rem/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 0.75rem/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: center;
   transform: translateX(-50%);
 }
@@ -518,7 +519,8 @@ body.is-dragging { cursor: grabbing; }
 .status-banner strong { color: var(--ink); }
 .status-banner--lost strong { color: var(--danger); }
 .status-banner code { color: var(--ink); }
-.status-banner button {
+.status-banner button,
+.status-banner a {
   min-height: 26px;
   padding: 3px 9px;
   border: 1px solid var(--line);
@@ -528,6 +530,7 @@ body.is-dragging { cursor: grabbing; }
   font: inherit;
   font-weight: 650;
   cursor: pointer;
+  text-decoration: none;
 }
 
 /* Wake progress lives over the middle of the cube, not in a dialog: the cube stays
@@ -832,7 +835,8 @@ body.is-dragging { cursor: grabbing; }
   .port-button strong { font-size: 0.875rem; }
   .port-button small { display: none; }
   .controls { display: none; }
-  .status-banner { top: 8px; max-width: calc(100% - 16px); font-size: 0.65rem; }
+  .status-banner { top: 8px; max-width: calc(100% - 16px); font-size: 0.75rem; }
+  .status-banner button, .status-banner a { min-height: 44px; }
   .is-terminal-focused .viewport { bottom: calc(var(--kb-inset, 0px) + var(--key-row-h)); }
   /* Shrink the cube to whatever the keyboard leaves; the focused face is already
      frontal, so it reads as a flat terminal above the keys. */

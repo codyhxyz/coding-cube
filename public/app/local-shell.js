@@ -2,12 +2,14 @@
 // dead. It prints nothing it was not asked to print: connection state and setup
 // live in the interface, not in the scrollback.
 
-export function createLocalShell({ term, facet, commands }) {
+export function createLocalShell({ term, facet, commands, execute, interrupt }) {
   let line = '';
   let cursor = 0;
   const history = [];
   let historyIndex = 0;
   let disposed = false;
+  let inputQueue = Promise.resolve();
+  let executing = false;
 
   const prompt = () => `\x1b[38;5;245m${facet.name.toLowerCase()}\x1b[0m $ `;
   const write = (text) => term.write(text);
@@ -29,8 +31,18 @@ export function createLocalShell({ term, facet, commands }) {
     if (!name) return;
     history.push(input);
     historyIndex = history.length;
-    const command = commands[name];
+    const command = !execute || input.trim() === name ? commands[name] : undefined;
     if (!command) {
+      if (execute) {
+        executing = true;
+        try {
+          const result = await execute(input);
+          if (!disposed) write((result.stdout || '') + (result.stderr || ''));
+        } finally {
+          executing = false;
+        }
+        return;
+      }
       println(`\x1b[31m${name}: not found\x1b[0m  — try \x1b[1mhelp\x1b[0m`);
       return;
     }
@@ -41,7 +53,13 @@ export function createLocalShell({ term, facet, commands }) {
     }
   };
 
-  const onData = term.onData(async (data) => {
+  const onData = term.onData((data) => {
+    if (data === '\x03' && executing && interrupt) { interrupt(); return; }
+    inputQueue = inputQueue.then(() => handleData(data)).catch(() => {
+      if (!disposed) { println('That command could not finish. Try another command.'); render(); }
+    });
+  });
+  async function handleData(data) {
     if (disposed) return;
     for (const chunk of splitKeys(data)) {
       if (chunk === '\r' || chunk === '\n') {
@@ -50,6 +68,7 @@ export function createLocalShell({ term, facet, commands }) {
         line = '';
         cursor = 0;
         await runLine(input);
+        if (disposed) return;
         render();
       } else if (chunk === '\x7f' || chunk === '\b') {
         if (cursor > 0) {
@@ -89,7 +108,7 @@ export function createLocalShell({ term, facet, commands }) {
         render();
       }
     }
-  });
+  }
 
   render();
 

@@ -1,4 +1,5 @@
 import { isPageActive, onPageActivity } from './activity.js';
+import { downloadWorkspace, sandboxStatus } from './browser-sandbox.js';
 import { DEFAULT_AGENTCORE_ORIGIN, DEFAULT_WEB_ORIGIN, pairingUrl, parseFragment } from './connection-config.js';
 import {
   activeHost,
@@ -43,6 +44,9 @@ const handCursors = new Map([...document.querySelectorAll('.hand-cursor')].map((
 const statusBanner = document.getElementById('status-banner');
 const statusBannerText = document.getElementById('status-banner-text');
 const statusBannerAction = document.getElementById('status-banner-action');
+const sandboxDownload = document.getElementById('sandbox-download');
+const sandboxShellDownload = document.getElementById('sandbox-shell-download');
+const sandboxPreview = document.getElementById('sandbox-preview');
 const lostBanner = document.getElementById('lost-banner');
 const desktopShells = document.getElementById('desktop-shells');
 const connectStatusLabel = document.getElementById('connect-status-label');
@@ -472,6 +476,7 @@ async function connectHost({ requested = false } = {}) {
     // own origin (resolveCloudBase), where no pairing code exists to be missing.
     if (hosted && cloud && !activeHost().token) {
       setConnectionState('demo');
+      fleet.useBrowserSandbox();
       if (requested) {
         connectForm.hidden = false;
         showMessage('The cloud is private. Paste its pairing code to use it.');
@@ -563,7 +568,7 @@ function setConnectionState(state) {
   const labels = {
     connecting: 'Connecting…',
     unpaired: 'Not connected',
-    demo: 'Demo',
+    demo: 'Browser',
     connected: host.name,
     lost: 'Reconnecting…',
   };
@@ -594,14 +599,43 @@ function showMessage(text) {
 function updateBanners() {
   const covered = !wake.hidden;
   const demo = connectionState === 'demo';
+  const usableSandbox = ['ready', 'partial', 'shell'].includes(sandboxStatus.phase);
   statusBanner.hidden = (connectionState !== 'unpaired' && !demo) || covered;
   // "No computer attached" is a fault report, and it is the wrong sentence for someone
   // who never attached one: nothing is missing yet, and what they have is already real.
   statusBannerText.textContent = demo
-    ? 'Demo — these six shells run right here in your browser.'
+    ? usableSandbox
+      ? sandboxStatus.phase === 'shell'
+        ? 'Shell sandbox · Files last for this tab. Download a copy to keep them. Node.js and npm need Chrome or Edge.'
+        : sandboxStatus.phase === 'partial'
+        ? 'Some faces use a separate basic-shell workspace. Your Node.js files are still available on the other faces.'
+        : `Browser workspace · ${sandboxStatus.storage === 'temporary' ? 'Files last for this tab. Download a copy to keep them.' : sandboxStatus.storage === 'saving' ? 'Saving files…' : 'Files saved in this browser.'} Try node hello.js`
+      : sandboxStatus.phase === 'preview'
+        ? 'Cube preview · To run Node.js here, try Chrome or Edge with site storage allowed.'
+        : 'Starting your browser workspace… You can already rotate the cube.'
     : 'No computer attached.';
+  sandboxDownload.hidden = !demo || !usableSandbox;
+  sandboxDownload.textContent = sandboxStatus.phase === 'partial' ? 'Download Node.js files' : 'Download files';
+  sandboxShellDownload.hidden = !demo || sandboxStatus.phase !== 'partial';
+  sandboxPreview.hidden = !demo || !sandboxStatus.preview;
+  if (sandboxStatus.preview) sandboxPreview.href = sandboxStatus.preview;
   statusBannerAction.textContent = demo ? 'Attach a computer' : 'Attach';
   lostBanner.hidden = connectionState !== 'lost' || covered;
+}
+
+window.addEventListener('cube:sandbox', updateBanners);
+for (const button of [sandboxDownload, sandboxShellDownload]) {
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await downloadWorkspace(button === sandboxShellDownload ? { portable: true } : {});
+    } catch {
+      // A failed export must not suggest that a backup was made.
+      statusBannerText.textContent = 'Your files are still in this tab. Try the download again.';
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 function renderLifecycle(snapshot, { stateChanged } = {}) {
