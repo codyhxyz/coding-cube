@@ -11,7 +11,7 @@
   import { AttachAddon } from '/vendor/addon-attach.mjs';
   import { Terminal } from '/vendor/xterm.mjs';
   import { xtermSource } from '/app/cells.js';
-  import { createCubeCanvas } from '/app/cube-canvas.js';
+  import { cellSize, createCubeCanvas } from '/app/cube-canvas.js';
   import { buildFacets, drumScale } from '/app/facets.js';
   import { createOrientation, rotate } from '/app/orientation.js';
   import { nearestFace, placeFaces } from '/app/prism.js';
@@ -24,7 +24,7 @@
   const canvas = document.querySelector('canvas');
   const glassColour = '#070b12';
   const theme = {
-    background: '#00000000', foreground: '#e7edf5', cursor: '#64c7e8', surface: glassColour,
+    background: glassColour, foreground: '#e7edf5', cursor: '#64c7e8',
     black: '#020617', red: '#fb7185', green: '#34d399', yellow: '#facc15',
     blue: '#60a5fa', magenta: '#c084fc', cyan: '#22d3ee', white: '#e5e7eb',
     brightBlack: '#64748b', brightRed: '#fda4af', brightGreen: '#86efac', brightYellow: '#fde68a',
@@ -32,14 +32,13 @@
   };
   const cube = () => Math.min(0.6 * Math.min(innerWidth, innerHeight), 580) & ~1;
 
-  let now = 0;
+  const font = { family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace', size: 12, lineHeight: 1.12 };
   const cubeTurn = createOrientation({ onChange: () => engine.request() });
   const engine = createCubeCanvas({
     canvas,
-    font: { family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace', size: 12, lineHeight: 1.12 },
+    font,
     colours: { glass: glassColour, cursor: theme.cursor },
     pose(time) {
-      now = time;
       const more = cubeTurn.step(time);
       return { turn: cubeTurn.shown.turn, scale: drum * cubeTurn.shown.zoom, cube: cube(), opacity: Number(query.get('opacity') || 1), more };
     },
@@ -79,7 +78,7 @@
   function fit() {
     const rim = Math.round(cube() * 0.028);
     const pane = { width: cube() - 2 * rim, height: cube() - 4 * rim, radius: rim * 0.4 };
-    const { width, height } = engine.cell;
+    const { width, height } = cellSize(font);
     for (const entry of terminals) {
       const face = cube() * places.find((place) => place.face === entry.facet.face).size;
       // A wide drum's cap is bigger than a side, and only the middle of it is a safe square.
@@ -101,6 +100,7 @@
   });
   canvas.addEventListener('pointermove', (event) => cubeTurn.drag(event.clientX, event.clientY, event.timeStamp));
   canvas.addEventListener('pointerup', (event) => cubeTurn.release(event.timeStamp));
+  canvas.addEventListener('pointercancel', () => cubeTurn.stop());
   canvas.addEventListener('wheel', (event) => {
     event.preventDefault();
     cubeTurn.zoomBy(Math.exp(-event.deltaY * 0.0012));

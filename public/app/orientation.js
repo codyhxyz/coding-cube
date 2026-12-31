@@ -7,8 +7,10 @@
 // every sideways drag ran backwards.
 
 const DEGREES_PER_PIXEL = 0.28;
-const MAX_SPEED = 540; // degrees a second
-const STOP_SPEED = 2;
+// Two ways of coasting, in degrees a second: a throw, and the drift of a cube left alone.
+// Each starts no faster than its top and is over at its stop, `settleSeconds` later.
+export const THROW = { top: 540, stop: 2 };
+export const DRIFT = { top: 6, stop: 0.01 };
 const WINDOW_MS = 80; // how much of the end of a drag decides the throw
 const EASE_MS = 420;
 const MIN_ZOOM = 0.72;
@@ -73,6 +75,7 @@ export function createOrientation({ view = { x: -22, y: 34 }, settleSeconds = 10
   let target = fromView(view);
   let zoom = 1;
   let velocity = [0, 0]; // degrees a second about the screen's x and y
+  let coasting = THROW;
   let samples = null; // the drag in progress, or null
   let ease = null;
   let last = null;
@@ -94,8 +97,8 @@ export function createOrientation({ view = { x: -22, y: 34 }, settleSeconds = 10
     /** What step() last put on screen. */
     shown,
     settleSeconds,
-    get dragging() {
-      return samples !== null;
+    get coasting() {
+      return velocity[0] !== 0 || velocity[1] !== 0;
     },
 
     // Also how a second finger joins: grab again at the midpoint of the pair.
@@ -122,27 +125,34 @@ export function createOrientation({ view = { x: -22, y: 34 }, settleSeconds = 10
     // that stops before letting go puts the cube down.
     release(time) {
       if (!samples) return;
-      const recent = samples.filter((sample) => time - sample.time <= WINDOW_MS);
+      const end = samples.at(-1);
+      // A page that is struggling hears from the hand less often than the window is long.
+      const start = samples.find((sample) => sample !== end && time - sample.time <= WINDOW_MS) ?? samples.at(-2);
       samples = null;
-      if (recent.length > 1 && this.settleSeconds > 0) {
-        const seconds = Math.max(8, time - recent[0].time) / 1000;
-        this.spin(
-          (-(recent.at(-1).y - recent[0].y) * DEGREES_PER_PIXEL) / seconds,
-          ((recent.at(-1).x - recent[0].x) * DEGREES_PER_PIXEL) / seconds,
-        );
+      if (start && time - end.time <= WINDOW_MS) {
+        const seconds = Math.max(8, time - start.time) / 1000;
+        this.spin((-(end.y - start.y) * DEGREES_PER_PIXEL) / seconds, ((end.x - start.x) * DEGREES_PER_PIXEL) / seconds);
       }
       onChange();
     },
     /** Set the cube turning, in degrees a second about the screen's x and y. */
-    spin(x, y) {
+    spin(x, y, kind = THROW) {
       const speed = Math.hypot(x, y);
-      const scale = speed > MAX_SPEED ? MAX_SPEED / speed : 1;
-      still();
+      const scale = speed > kind.top ? kind.top / speed : 1;
+      ease = null;
+      if (!this.coasting) last = null; // or one spun again every frame would never get going
+      coasting = kind;
       velocity = [x * scale, y * scale];
       onChange();
     },
+    /** A push from a passing pointer. It adds to a drift, and never interrupts anything else. */
+    nudge(x, y) {
+      if (ease || samples || (this.coasting && coasting === THROW)) return;
+      this.spin(velocity[0] + x, velocity[1] + y, DRIFT);
+    },
     stop() {
       target = shown.turn;
+      samples = null;
       still();
     },
     zoomBy(factor) {
@@ -166,18 +176,20 @@ export function createOrientation({ view = { x: -22, y: 34 }, settleSeconds = 10
         target = slerp(ease.from, ease.to, eased);
         zoom = ease.fromZoom + (ease.toZoom - ease.fromZoom) * eased;
         if (t === 1) ease = null;
-      } else if (velocity[0] || velocity[1]) {
+      } else if (!this.settleSeconds) {
+        still();
+      } else if (this.coasting) {
         const seconds = last === null ? 0 : Math.max(0, now - last) / 1000;
-        const damping = Math.log(MAX_SPEED / STOP_SPEED) / this.settleSeconds;
+        const damping = Math.log(coasting.top / coasting.stop) / this.settleSeconds;
         const speed = Math.hypot(...velocity);
         target = normalize(multiply(turn([...velocity, 0], (speed * -Math.expm1(-damping * seconds)) / damping), target));
         velocity = velocity.map((value) => value * Math.exp(-damping * seconds));
         last = now;
-        if (Math.hypot(...velocity) <= STOP_SPEED) still();
+        if (Math.hypot(...velocity) <= coasting.stop) still();
       }
       shown.turn = target;
       shown.zoom = zoom;
-      return Boolean(ease) || velocity[0] !== 0 || velocity[1] !== 0;
+      return Boolean(ease) || this.coasting;
     },
   };
 }
