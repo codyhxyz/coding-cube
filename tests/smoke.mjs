@@ -762,6 +762,7 @@ try {
   await face10.waitFor('probe:9:0');
 
   await rejectsInvalidResize(wsBase);
+  await checkStalledDevice(wsBase, runtime.terminalGrid);
 
   slot0.close();
   replay.close();
@@ -1915,6 +1916,57 @@ function sizeFrame(cols, rows) {
   frame.writeUInt16BE(cols, 4);
   frame.writeUInt16BE(rows, 6);
   return frame;
+}
+
+// Two devices on one face, one of which stops reading, as a locked phone does. It must not
+// hold the other up, fill the gateway's memory or be disconnected: it is shown the face
+// again once it is reading.
+async function checkStalledDevice(wsBase, grid) {
+  const open = async () => {
+    const ws = new WebSocket(`${wsBase}/ws/pty?face=6&slot=0`);
+    const device = { ws, tail: '', reset: false, closed: false };
+    ws.on('close', () => { device.closed = true; });
+    ws.on('message', (raw) => {
+      const text = String(raw);
+      if (text.startsWith('\x1bc')) device.reset = true;
+      device.tail = (device.tail + text).slice(-200);
+    });
+    await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject));
+    return device;
+  };
+  const stalled = await open();
+  await waitUntil(() => grid.sessions.has('6.0'));
+  const reading = await open();
+  const session = grid.sessions.get('6.0');
+  await waitUntil(() => session.clients.size === 2);
+  const waiting = () => Math.max(...[...session.clients].map((client) => client.bufferedAmount));
+
+  stalled.ws.pause();
+  let most = 0;
+  const watch = setInterval(() => { most = Math.max(most, waiting()); }, 5);
+  reading.ws.send("yes 0123456789012345678901234567890123456789 | head -c 30000000; echo flood-'over'\r");
+  await waitUntil(() => reading.tail.includes('flood-over'), 20_000);
+  clearInterval(watch);
+  assert.ok(reading.tail.includes('flood-over'), 'a device that stopped reading must not freeze the other one');
+  assert.ok(most < 6 * 1024 * 1024, `the gateway holds a bounded amount for a stalled device, held ${most}`);
+
+  stalled.ws.resume();
+  await waitUntil(() => stalled.tail.includes('flood-over'));
+  assert.ok(stalled.reset && stalled.tail.includes('flood-over'), 'a device that caught up is shown the face afresh');
+  assert.equal(stalled.closed, false, 'falling behind must not disconnect a device');
+
+  // On its own it holds the program back instead, and misses nothing.
+  reading.ws.close();
+  await waitUntil(() => session.clients.size === 1);
+  stalled.reset = false;
+  stalled.ws.send("yes 0123456789012345678901234567890123456789 | head -c 30000000; echo alone-'over'\r");
+  stalled.ws.pause();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.ok(waiting() < 2 * 1024 * 1024, `a program nobody is reading waits, ${waiting()} bytes were held`);
+  stalled.ws.resume();
+  await waitUntil(() => stalled.tail.includes('alone-over'), 20_000);
+  assert.ok(stalled.tail.includes('alone-over') && !stalled.reset, 'the only device sees all of the output');
+  stalled.ws.close();
 }
 
 function rejectsInvalidResize(wsBase) {
