@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -17,7 +17,8 @@ const vendor = new Map(VENDOR_ASSETS.map(([route, source]) => [route, path.join(
 // public/ is what `npm start` serves, as written: one request per module, which costs
 // nothing on loopback. Over a real network it was a waterfall of twenty, so the hosted page
 // gets the same source as one file. Entry points come from the HTML and from the
-// `new Worker('/app/…')` calls, so a module added to public/ needs nothing added here.
+// `new Worker('/app/…')` calls, so a module added to public/ needs nothing added here. One
+// written any other way would be missing from dist, so assertComplete() stops the build.
 await rm(dist, { recursive: true, force: true });
 await cp(publicDir, dist, {
   recursive: true,
@@ -26,7 +27,8 @@ await cp(publicDir, dist, {
 
 const workers = new Map(); // worker address -> the same address with its content's hash
 await buildWorkers();
-await buildPage();
+const page = await buildPage();
+await assertComplete(page);
 
 // Pages joins the values when two rules match, and `no-cache` would win; `!` drops it first.
 await writeFile(path.join(dist, '_headers'), `/*
@@ -41,7 +43,7 @@ await writeFile(path.join(dist, '_headers'), `/*
 
 /fonts/*
   ! Cache-Control
-  Cache-Control: public, max-age=604800
+  Cache-Control: public, max-age=31536000, immutable
 
 /assets/*
   ! Cache-Control
@@ -52,6 +54,18 @@ await writeFile(path.join(dist, '_headers'), `/*
   Cache-Control: public, max-age=604800, immutable
 `);
 
+// The deploy job reads the stamp back off the live page, so it covers every file shipped:
+// a deploy that changed only install.sh has to be told apart from one that never landed.
+const shipped = createHash('sha256').update(page);
+for (const file of await files(dist)) shipped.update(`\0${file}\0`).update(await readFile(path.join(dist, file)));
+const stamp = shipped.digest('hex').slice(0, 12);
+const stamped = page.replace('</title>', () => `</title>\n    <meta name="build" content="v=${stamp}" />`);
+await writeFile(path.join(dist, 'index.html'), stamped);
+// Without a 404.html, Pages answers a missing file with the page and a 200, and under
+// /assets/ a browser would keep that HTML as the script for a year. A stray URL still
+// gets the working cube, now with an honest status.
+await writeFile(path.join(dist, '404.html'), stamped);
+console.log(`Stamped build ${stamp}`);
 console.log(`Built ${dist}`);
 
 function bundle(options) {
@@ -70,7 +84,7 @@ function routes() {
         if (kind === 'url-token' || route.startsWith('/vendor/hunch/')) return { path: route, external: true };
         return { path: vendor.get(route) ?? path.join(publicDir, route) };
       });
-      onLoad({ filter: /\/public\/app\/[^/]+\.js$/ }, async ({ path: file }) => ({
+      onLoad({ filter: /\/public\/app\/.+\.js$/ }, async ({ path: file }) => ({
         contents: (await readFile(file, 'utf8')).replace(WORKER, (call, open, route) => `${open}${workers.get(route) ?? route}`),
         loader: 'js',
       }));
@@ -83,7 +97,7 @@ function routes() {
 // with an old worker.
 async function buildWorkers() {
   const appDir = path.join(publicDir, 'app');
-  for (const name of (await readdir(appDir)).filter((each) => each.endsWith('.js'))) {
+  for (const name of (await files(appDir)).filter((each) => each.endsWith('.js'))) {
     for (const [, , route] of (await readFile(path.join(appDir, name), 'utf8')).matchAll(WORKER)) workers.set(route, null);
   }
   for (const route of workers.keys()) {
@@ -120,16 +134,45 @@ async function buildPage() {
     html = html.replace(tag, () => `<script type="module" src="/assets/${path.basename(file)}">`);
   }
 
-  // The deploy job reads this back off the live page. The document names every file by its
-  // content and carries the styles, so its hash is the build's.
-  const stamp = hash(html);
-  html = html.replace('</title>', () => `</title>\n    <meta name="build" content="v=${stamp}" />`);
-  await writeFile(path.join(dist, 'index.html'), html);
-  // Without a 404.html, Pages answers a missing file with the page and a 200, and under
-  // /assets/ a browser would keep that HTML as the script for a year. A stray URL still
-  // gets the working cube, now with an honest status.
-  await writeFile(path.join(dist, '404.html'), html);
-  console.log(`Stamped build ${stamp}`);
+  // A font keeps its name, so its content goes in the query: a changed font is a new URL.
+  for (const route of new Set(html.match(/\/fonts\/[^"'()?#\s]+/g))) {
+    html = html.replaceAll(route, `${route}?v=${hash(await readFile(path.join(publicDir, route)))}`);
+  }
+  // The copied original goes; what ships is written at the end, once it can carry a stamp.
+  await rm(path.join(dist, 'index.html'));
+  return html;
+}
+
+// Checked on what the build wrote, not on the source: comments are gone, and whatever the
+// patterns above failed to recognise is still sitting there as it was typed.
+async function assertComplete(html) {
+  const problems = [];
+  for (const [tag, attributes, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+    const src = attributes.match(/\bsrc\s*=\s*["']?([^"'\s>]+)/)?.[1];
+    if (src ? !/^(\/assets\/|https:)/.test(src) : /\bimport\b/.test(body)) problems.push(`index.html: script not bundled: ${tag.slice(0, 120)}`);
+  }
+  for (const [tag] of html.matchAll(/<link\b[^>]*\bstylesheet\b[^>]*>/g)) problems.push(`index.html: stylesheet not inlined: ${tag}`);
+
+  const scripts = (await files(dist)).filter((each) => /^(assets|app)\/.*\.js$/.test(each));
+  const sources = await Promise.all(scripts.map(async (each) => [each, await readFile(path.join(dist, each), 'utf8')]));
+  for (const [name, text] of sources) {
+    // `new Worker("/app/x.js?v=…")` is the one form that gets built.
+    for (const [call] of text.matchAll(/\bnew (?:Shared)?Worker\((?!"\/app\/[^"?]+\?v=)[^)]{0,80}|\bimport\.meta\.url\b|\bserviceWorker\.register\([^)]{0,80}|\.addModule\([^)]{0,80}/g)) {
+      problems.push(`${name}: not built: ${call} (write new Worker('/app/<file>.js', …))`);
+    }
+  }
+  for (const [name, text] of [['index.html', html], ...sources]) {
+    for (const [, route, query] of text.matchAll(/["'`(](\/(?:app|assets|fonts|icons|vendor)\/[^"'`)?#\s]*)(\?v=)?/g)) {
+      if (!(await stat(path.join(dist, route)).catch(() => null))?.isFile()) problems.push(`${name}: ${route} is not in the build`);
+      else if (/^\/(app|fonts)\//.test(route) && !query) problems.push(`${name}: ${route} has no content hash`);
+    }
+  }
+  if (problems.length) throw new Error(`the build is incomplete:\n  ${problems.join('\n  ')}`);
+}
+
+async function files(directory) {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  return entries.filter((each) => each.isFile()).map((each) => path.relative(directory, path.join(each.parentPath, each.name))).sort();
 }
 
 function hash(content) {
