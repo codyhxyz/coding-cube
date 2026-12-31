@@ -1,0 +1,151 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Engine</title>
+<link rel="icon" href="data:,">
+<style>
+  body { height: 100vh; margin: 0; overflow: hidden; background: linear-gradient(#1b3a2c, #0b1812); }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+</style>
+<canvas></canvas>
+<script type="module">
+  import { AttachAddon } from '/vendor/addon-attach.mjs';
+  import { Terminal } from '/vendor/xterm.mjs';
+  import { xtermSource } from '/app/cells.js';
+  import { createCubeCanvas } from '/app/cube-canvas.js';
+  import { buildFacets, drumScale } from '/app/facets.js';
+  import { createOrientation, rotate } from '/app/orientation.js';
+  import { nearestFace, placeFaces } from '/app/prism.js';
+
+  const query = new URLSearchParams(location.search);
+  const token = new URLSearchParams(location.hash.slice(1)).get('token');
+  const facets = buildFacets(Number(query.get('faces') || 6));
+  const places = placeFaces(facets);
+  const drum = drumScale(facets.length);
+  const canvas = document.querySelector('canvas');
+  const glassColour = '#070b12';
+  const theme = {
+    background: '#00000000', foreground: '#e7edf5', cursor: '#64c7e8', surface: glassColour,
+    black: '#020617', red: '#fb7185', green: '#34d399', yellow: '#facc15',
+    blue: '#60a5fa', magenta: '#c084fc', cyan: '#22d3ee', white: '#e5e7eb',
+    brightBlack: '#64748b', brightRed: '#fda4af', brightGreen: '#86efac', brightYellow: '#fde68a',
+    brightBlue: '#93c5fd', brightMagenta: '#d8b4fe', brightCyan: '#67e8f9', brightWhite: '#ffffff',
+  };
+  const cube = () => Math.min(0.6 * Math.min(innerWidth, innerHeight), 580) & ~1;
+
+  let now = 0;
+  const cubeTurn = createOrientation({ onChange: () => engine.request() });
+  const engine = createCubeCanvas({
+    canvas,
+    font: { family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace', size: 12, lineHeight: 1.12 },
+    colours: { glass: glassColour, cursor: theme.cursor },
+    pose(time) {
+      now = time;
+      const more = cubeTurn.step(time);
+      return { turn: cubeTurn.shown.turn, scale: drum * cubeTurn.shown.zoom, cube: cube(), opacity: Number(query.get('opacity') || 1), more };
+    },
+    // The light in the icon: a lamp above, left of and in front of the cube.
+    shell(facet) {
+      const [x, y, z] = rotate(cubeTurn.shown.turn, places.find((place) => place.face === facet.face).normal);
+      const lit = Math.max(0, Math.min(1, (-0.45 * x - 0.8 * y + 0.4 * z + 0.25) / 1.15));
+      return [17 + 39 * lit, 73 + 79 * lit, 46 + 61 * lit].map((value) => value / 255);
+    },
+    onMetrics: () => fit(),
+  });
+  engine.setFacets(facets);
+
+  const terminals = facets.map((facet) => {
+    const term = new Terminal({ allowProposedApi: true, convertEol: true, scrollback: 5000 });
+    const entry = { facet, term, source: xtermSource(term, theme), ws: null };
+    if (query.has('card')) term.write(card(facet));
+    else {
+      entry.ws = new WebSocket(`ws://${location.host}/ws/pty?face=${facet.face}&slot=0&token=${token}`);
+      entry.ws.addEventListener('open', () => {
+        term.loadAddon(new AttachAddon(entry.ws));
+        size(entry);
+      });
+    }
+    return entry;
+  });
+
+  function size({ ws, term }) {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    const frame = new DataView(new ArrayBuffer(8));
+    frame.setUint32(0, 0x43554245);
+    frame.setUint16(4, term.cols);
+    frame.setUint16(6, term.rows);
+    ws.send(frame.buffer);
+  }
+
+  function fit() {
+    const rim = Math.round(cube() * 0.028);
+    const pane = { width: cube() - 2 * rim, height: cube() - 4 * rim, radius: rim * 0.4 };
+    const { width, height } = engine.cell;
+    for (const entry of terminals) {
+      const face = cube() * places.find((place) => place.face === entry.facet.face).size;
+      // A wide drum's cap is bigger than a side, and only the middle of it is a safe square.
+      const shrink = entry.facet.cap && facets.length > 6 ? 0.95 : 1;
+      const glass = { ...pane, width: pane.width * shrink, height: pane.height * shrink };
+      glass.x = (face - glass.width) / 2;
+      glass.y = (face - glass.height) / 2 + rim / 2;
+      const cols = Math.max(20, Math.floor((glass.width - 16) / width));
+      const rows = Math.max(8, Math.floor((glass.height - 16) / height));
+      entry.term.resize(cols, rows);
+      size(entry);
+      engine.setFace(entry.facet.face, { glass, grids: [{ source: entry.source, x: glass.x + 10, y: glass.y + 8 }] });
+    }
+  }
+
+  canvas.addEventListener('pointerdown', (event) => {
+    canvas.setPointerCapture(event.pointerId);
+    cubeTurn.grab(event.clientX, event.clientY, event.timeStamp);
+  });
+  canvas.addEventListener('pointermove', (event) => cubeTurn.drag(event.clientX, event.clientY, event.timeStamp));
+  canvas.addEventListener('pointerup', (event) => cubeTurn.release(event.timeStamp));
+  canvas.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    cubeTurn.zoomBy(Math.exp(-event.deltaY * 0.0012));
+  }, { passive: false });
+  // Shift+arrows level the cube, Shift+digits face it; anything else is typed at the front.
+  addEventListener('keydown', (event) => {
+    if (event.metaKey) return;
+    const digit = /^Digit(\d)$/.exec(event.code)?.[1];
+    if (event.shiftKey && digit) {
+      const facet = facets[(Number(digit) + 9) % 10];
+      if (facet) cubeTurn.lookAt(facet.view, 1 / drum);
+    } else if (event.shiftKey && event.key.startsWith('Arrow')) cubeTurn.level();
+    else {
+      const front = terminals.find((entry) => entry.facet.face === nearestFace(places, cubeTurn.shown.turn));
+      const data = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b' }[event.key]
+        ?? (event.key.length === 1 ? (event.ctrlKey ? String.fromCharCode(event.key.charCodeAt(0) & 31) : event.key) : '');
+      if (data) front.term.input(data);
+    }
+    event.preventDefault();
+  });
+
+  function card(facet) {
+    const sgr = (codes, text) => `\x1b[${codes}m${text}\x1b[0m`;
+    const ramp = Array.from({ length: 36 }, (_, i) => sgr(`48;2;${i * 7};${255 - i * 7};${128 + i * 3}`, ' ')).join('');
+    return [
+      sgr('1', `Face ${facet.face + 1}`),
+      `emoji   😀 🚀 👩‍💻 ❤️ 🇫🇷 ✅ end`,
+      'wide    日本語 中文 한국어 end',
+      'marks   é ñ ä ö̲ ก็ end',
+      '┌──────┬──────┐ ╔═══╦═══╗ ┏━━┳━━┓',
+      '│ box  │ draw │ ║ a ║ b ║ ┃  ┃  ┃',
+      '├──────┼──────┤ ╠═══╬═══╣ ┣━━╋━━┫',
+      '└──────┴──────┘ ╚═══╩═══╝ ┗━━┻━━┛',
+      '╭─round─╮ ▁▂▃▄▅▆▇█ ░▒▓█ ▌▐▀▄ ⠋⠙⠹⠸',
+      '╰───────╯ █▉▊▋▌▍▎▏ ▖▗▘▝ ▲▼◀▶ ●○',
+      `${sgr('1', 'bold')} ${sgr('3', 'italic')} ${sgr('4', 'under')} ${sgr('7', 'inverse')} ${sgr('2', 'dim')} ${sgr('9', 'strike')} ${sgr('1;3;4', 'all')}`,
+      `${sgr('31', 'red')} ${sgr('32', 'green')} ${sgr('33', 'yellow')} ${sgr('34', 'blue')} ${sgr('35', 'magenta')} ${sgr('36', 'cyan')} ${sgr('90', 'grey')}`,
+      Array.from({ length: 36 }, (_, i) => sgr(`48;5;${16 + i * 6}`, ' ')).join(''),
+      ramp,
+      `${sgr('7;31', ' inverse red ')} ${sgr('44;97', ' on blue ')} ${sgr('8', 'hidden')}|`,
+      'The quick brown fox jumps over the lazy dog',
+      '$ ',
+    ].join('\n');
+  }
+
+  // For the benchmark and for poking at from the console.
+  Object.assign(window, { engine, cubeTurn, terminals, canvas });
+</script>

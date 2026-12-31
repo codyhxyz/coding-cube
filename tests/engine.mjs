@@ -1,0 +1,169 @@
+// The parts of the one-canvas engine that are arithmetic: how the cube turns, where the
+// faces land, and what a terminal's cells become.
+
+import assert from 'node:assert/strict';
+import xterm from '@xterm/xterm';
+import { CURSOR, STYLE, pack, palette, rowSource, xtermSource } from '../public/app/cells.js';
+import { buildFacets, capClipPath, capSize, drumScale, frontFace } from '../public/app/facets.js';
+import { createOrientation, fromView, levelled, rotate, slerp, turn } from '../public/app/orientation.js';
+import { faceMatrix, isFacing, nearestFace, PERSPECTIVE, placeFaces } from '../public/app/prism.js';
+
+const near = (actual, expected, message, tolerance = 1e-6) => {
+  actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < tolerance, `${message}: ${actual} is not ${expected}`));
+};
+
+checkDragging();
+checkThrow();
+checkSettling();
+checkFaces();
+await checkCells();
+checkRows();
+console.log('engine: ok');
+
+function checkDragging() {
+  // Wherever the cube has been turned to, dragging right carries the front to the right.
+  for (const view of [{ x: 0, y: 0 }, { x: 180, y: 0 }, { x: 135, y: 70 }, { x: -170, y: 200 }]) {
+    const cube = createOrientation({ view });
+    const inverse = ([x, y, z, w]) => [-x, -y, -z, w];
+    const front = rotate(inverse(cube.shown.turn), [0, 0, 1]);
+    cube.grab(0, 0, 0);
+    cube.drag(50, 0, 10);
+    near(rotate(cube.shown.turn, front), [0, 0, 1], 'input alone must not move what is on show');
+    cube.step(16);
+    assert.ok(rotate(cube.shown.turn, front)[0] > 0.2, `a drag right goes right from ${JSON.stringify(view)}`);
+    cube.drag(50, 50, 20);
+    cube.step(32);
+    assert.ok(rotate(cube.shown.turn, front)[1] > 0.2, `a drag down goes down from ${JSON.stringify(view)}`);
+  }
+}
+
+function checkThrow() {
+  const throwAt = (moves, release) => {
+    const cube = createOrientation({ view: { x: 0, y: 0 } });
+    cube.grab(0, 0, 0);
+    for (const [x, time] of moves) cube.drag(x, 0, time);
+    cube.release(release);
+    cube.step(1000);
+    const before = cube.shown.turn;
+    cube.step(1100);
+    const { turn: after } = cube.shown;
+    const dot = Math.abs(before.reduce((sum, value, i) => sum + value * after[i], 0));
+    return (2 * Math.acos(Math.min(1, dot)) * 180) / Math.PI / 0.1;
+  };
+  const steady = Array.from({ length: 20 }, (_, i) => [(i + 1) * 4, (i + 1) * 8]);
+  const speed = throwAt(steady, 160);
+  assert.ok(speed > 110 && speed < 145, `500 pixels a second throws at about 140 degrees a second, not ${speed}`);
+  // One doubled event at the end used to decide everything.
+  const jittery = throwAt([...steady, [81, 160.2]], 161);
+  assert.ok(Math.abs(jittery - speed) < 8, `one late event must not change the throw: ${jittery} against ${speed}`);
+  assert.equal(throwAt(steady, 400), 0, 'a hand that stops first puts the cube down');
+  assert.ok(throwAt([[4000, 16]], 17) <= 540, 'a throw has a top speed');
+}
+
+function checkSettling() {
+  const cube = createOrientation({ settleSeconds: 10 });
+  cube.spin(0, 540);
+  let now = 0;
+  while (cube.step(now)) now += 16;
+  assert.ok(now > 9000 && now < 11000, `a full throw settles in about ten seconds, not ${now}ms`);
+
+  cube.lookAt({ x: 0, y: -90 }, 1.5);
+  while (cube.step(now)) now += 16;
+  near(rotate(cube.shown.turn, [1, 0, 0]), [0, 0, 1], 'a view is reached exactly');
+  assert.equal(cube.shown.zoom, 1.5);
+  assert.equal(cube.step(now + 16), false, 'a cube at rest asks for no more frames');
+
+  // Tilted: levelling removes the roll and keeps the same face in front.
+  const rolled = createOrientation({ view: { x: -20, y: 30 } });
+  const tilted = turn([0, 0, 1], 140);
+  const q = levelled([...slerp(tilted, tilted, 0)]);
+  near(rotate(q, [0, -1, 0]), [0, -1, 0], 'levelling puts the top back on top');
+  near(levelled(fromView({ x: -20, y: 30 })), rolled.shown.turn, 'a level view is left alone');
+  near(levelled(fromView({ x: 90, y: 0 })), fromView({ x: 90, y: 0 }), 'a cap seen square on has no roll to remove');
+}
+
+function checkFaces() {
+  const canvas = { width: 1200, height: 900 };
+  for (const count of [6, 7, 8, 9, 10]) {
+    const facets = buildFacets(count);
+    const places = placeFaces(facets);
+    const cube = 500;
+    for (const [index, facet] of facets.entries()) {
+      const place = places[index];
+      const q = fromView(facet.view);
+      assert.equal(nearestFace(places, q), facet.face, `${facet.name} is in front of its own view at ${count}`);
+      const facing = places.filter((each) => isFacing(faceMatrix(each, { turn: q, scale: 1, cube }, canvas)));
+      assert.ok(facing.includes(place), `${facet.name} faces a viewer looking at it`);
+
+      const [size, cap] = [capSize(count), capClipPath(count, facet.angle)];
+      if (facet.cap && size) {
+        assert.ok(Math.abs(place.size - Number(size.match(/\* ([\d.]+)/)[1])) < 1e-3, 'caps are as wide as facets.js says');
+        const corners = [...cap.matchAll(/([\d.]+)% ([\d.]+)%/g)].map(([, x, y]) => [x / 100 - 0.5, y / 100 - 0.5]);
+        near(place.outline.flat(), corners.flat(), 'caps are cut as facets.js says', 1e-3);
+      }
+    }
+    for (const view of [{ x: -22, y: 34 }, { x: 140, y: 250 }]) {
+      assert.equal(nearestFace(places, fromView(view)), frontFace(view, facets), 'both ways of finding the front agree');
+    }
+    // Neighbouring sides share an edge: no gap for the background to show through.
+    const sides = facets.map((facet, i) => ({ facet, place: places[i] })).filter(({ facet }) => !facet.cap).sort((a, b) => a.facet.ring - b.facet.ring);
+    const edge = ({ centre, right }, x) => centre.map((value, i) => value + right[i] * x);
+    near(edge(sides[0].place, 0.5), edge(sides[1].place, -0.5), 'sides meet');
+  }
+
+  // Pushed back by its own depth, a face lies in the screen: one CSS pixel is one pixel.
+  const [front] = placeFaces(buildFacets(6));
+  const m = faceMatrix(front, { turn: fromView({ x: 0, y: 0 }), scale: 1, push: 250, cube: 500 }, canvas);
+  near([m[0], m[5], m[12], m[13], m[15]], [1000 / 1200, -1000 / 900, 0, 0, 1], 'a focused face is drawn 1:1');
+  const close = faceMatrix(front, { turn: fromView({ x: 0, y: 0 }), scale: 1, cube: 500 }, canvas);
+  assert.ok(Math.abs(close[0] / close[15] - (1000 / 1200) * (PERSPECTIVE / (PERSPECTIVE - 250))) < 1e-9, 'nearer is bigger, as CSS perspective has it');
+  assert.ok(drumScale(6) === 1);
+}
+
+async function checkCells() {
+  const theme = Object.fromEntries(['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']
+    .flatMap((name, i) => [[name, `#0000${10 + i}`], [`bright${name[0].toUpperCase()}${name.slice(1)}`, `#0000${20 + i}`]]));
+  Object.assign(theme, { foreground: '#ffeedd', surface: '#010203' });
+  const colours = palette(theme);
+  assert.equal(colours.length, 256);
+  assert.equal(colours[196], pack(0xff0000));
+  assert.equal(colours[255], pack(0xeeeeee));
+
+  const term = new xterm.Terminal({ allowProposedApi: true, cols: 20, rows: 4 });
+  const source = xtermSource(term, theme);
+  let changes = 0;
+  source.onChange = () => { changes += 1; };
+  await new Promise((done) => term.write('A\x1b[1;31mB\x1b[0m日\x1b[7mC\x1b[0m\x1b[38;2;1;2;3me\u0301\x1b[0m\r\n\x1b[4;2m \x1b[0m\x1b[48;5;196m \x1b[0m\x1b[8mx', done));
+  assert.ok(changes > 0, 'writing to a terminal says so');
+  const cells = [];
+  source.read((...cell) => cells.push(cell));
+  const white = pack(0xffeedd);
+  assert.deepEqual(cells, [
+    [0, 0, 'A', 1, white, 0, 0],
+    [1, 0, 'B', 1, colours[9], 0, STYLE.BOLD],
+    [2, 0, '日', 2, white, 0, 0],
+    [4, 0, 'C', 1, pack(0x010203), white, 0],
+    [5, 0, 'e\u0301', 1, pack(0x010203), 0, 0],
+    [0, 1, ' ', 1, white, 0, STYLE.UNDERLINE | STYLE.DIM],
+    [1, 1, ' ', 1, white, pack(0xff0000), 0],
+  ]);
+  assert.deepEqual(source.cursor(), { x: 3, y: 1, shape: CURSOR.OUTLINE });
+  await new Promise((done) => term.write('\x1b[?25l', done));
+  assert.equal(source.cursor(), null, 'a hidden cursor is hidden');
+  await new Promise((done) => term.write('\x1bc', done));
+  assert.ok(source.cursor(), 'a reset terminal shows its cursor again');
+  source.dispose();
+  term.dispose();
+}
+
+function checkRows() {
+  const source = rowSource({ cols: 10, rows: 2 });
+  let changes = 0;
+  source.onChange = () => { changes += 1; };
+  source.setRow(1, [{ chars: '日', width: 2, fg: 7 }, { chars: 'a', fg: 7, bg: 9 }]);
+  const cells = [];
+  source.read((...cell) => cells.push(cell));
+  assert.deepEqual(cells, [[0, 1, '日', 2, 7, 0, 0], [2, 1, 'a', 1, 7, 9, 0]]);
+  assert.equal(changes, 1);
+  assert.throws(() => source.setRow(2, []), RangeError);
+}
