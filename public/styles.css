@@ -9,13 +9,7 @@
   font-display: swap;
 }
 
-/* Registered so they can be animated one at a time: a turn and a step closer are separate
-   movements. Not inherited, because they change on every frame and there are six
-   terminals' worth of elements below the rig that do not care. */
-@property --rx { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-@property --ry { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-@property --size { syntax: "<number>"; inherits: false; initial-value: 1; }
-@property --push { syntax: "<length>"; inherits: false; initial-value: 0px; }
+/* Not inherited, because it changes on every frame and the terminal below does not care. */
 @property --lit { syntax: "<number>"; inherits: false; initial-value: 0.5; }
 
 :root {
@@ -214,10 +208,27 @@ a { color: inherit; text-underline-offset: 3px; }
   position: fixed;
   inset: var(--bar) 0 0;
   display: grid;
+  /* One cell, the size of the room and no bigger: a drum's shadow is wider than the room,
+     and used to stretch the cell and carry the drum down the page with it. */
+  grid-template: 100% / 100%;
   place-items: center;
   perspective: 3400px;
   perspective-origin: 50% 50%;
   touch-action: none;
+}
+/* The cube itself, painted by stage.js. It reaches as far past the room below as it does
+   above, so the two share a middle, and a cube brought closer is not cut off at the edge. */
+.viewport > canvas {
+  --past: var(--bar);
+  position: absolute;
+  top: calc(-1 * var(--past));
+  left: 0;
+  width: 100%;
+  height: calc(100% + 2 * var(--past));
+  pointer-events: none;
+}
+@media (max-width: 900px) and (min-height: 521px) {
+  .viewport > canvas { --past: 156px; }
 }
 .viewport > .rig,
 .viewport > .shadow { grid-area: 1 / 1; }
@@ -237,37 +248,18 @@ a { color: inherit; text-underline-offset: 3px; }
   --drum-fit: calc(sin(180deg / var(--sides)) / sin(45deg));
 }
 
+/* Turned by stage.js, in step with the canvas behind it. */
 .rig {
-  --scale: 1;
   --face-opacity: 1;
-  --size: calc(var(--rest) * var(--drum-fit) * var(--scale));
   position: relative;
   width: var(--cube);
   height: var(--cube);
-  /* One 3D scale, never a 2D one: a solid scaled in x and y but not z is a different
-     solid, and its panels stop sharing a width. */
-  transform: translateZ(calc(-1 * var(--push))) rotateX(var(--rx)) rotateY(var(--ry)) scale3d(var(--size), var(--size), var(--size));
   transform-style: preserve-3d;
-  transition: --size 380ms cubic-bezier(0.2, 0.9, 0.2, 1), --push 380ms cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 .rig.is-moving { will-change: transform; }
-.rig.is-turning {
-  transition:
-    --rx 420ms cubic-bezier(0.2, 0.9, 0.2, 1),
-    --ry 420ms cubic-bezier(0.2, 0.9, 0.2, 1),
-    --size 420ms cubic-bezier(0.2, 0.9, 0.2, 1),
-    --push 420ms cubic-bezier(0.2, 0.9, 0.2, 1);
-}
-/* Pushed back by its own depth, the face in use lies in the plane of the screen, where
-   perspective neither grows nor shrinks it. */
-.rig.is-focused { --size: 1; --push: var(--apothem); }
-.rig.is-focused:has(.panel--cap.is-focused) { --push: var(--half); }
 
 .panel {
   --rim: calc(var(--cube) * 0.028);
-  /* Solid all the way to the edge: no radius, so the faces meet, and an outline in the
-     same colour closes the hairline the browser leaves where they do. */
-  --shell: color-mix(in oklab, var(--face-lit) calc(var(--lit) * 100%), var(--face-shade));
   position: absolute;
   inset: 0;
   display: grid;
@@ -276,12 +268,18 @@ a { color: inherit; text-underline-offset: 3px; }
   /* No overflow: hidden. On a preserve-3d element Chrome flattens it, and the flattened
      face stops being hit-testable: a click on a focused face landed on the viewport and
      released it. A face is a whole Herdr window, driven by clicks, so they must arrive. */
+  backface-visibility: hidden;
+}
+/* With no WebGL2 there is no canvas behind the panels, and they paint themselves. Solid all
+   the way to the edge: no radius, so the faces meet, and an outline in the same colour
+   closes the hairline the browser leaves where they do. */
+.is-plain .panel {
+  --shell: color-mix(in oklab, var(--face-lit) calc(var(--lit) * 100%), var(--face-shade));
   background: color-mix(in srgb, var(--shell) calc(var(--face-opacity) * 100%), transparent);
   outline: 1px solid color-mix(in srgb, var(--shell) calc(var(--face-opacity) * 100%), transparent);
   outline-offset: -0.5px;
-  backface-visibility: hidden;
 }
-.is-turning .panel { transition: --lit 420ms ease; }
+.is-plain .terminal-surface { background: color-mix(in srgb, var(--glass) calc(var(--face-opacity) * 100%), transparent); }
 .rig.is-translucent .panel { backface-visibility: visible; }
 
 /* Each panel carries only its own angle; the shape of the prism lives here. */
@@ -329,9 +327,10 @@ a { color: inherit; text-underline-offset: 3px; }
   padding: 10px 4px 6px 12px;
   overflow: hidden;
   border-radius: calc(var(--rim) * 0.4);
-  background: color-mix(in srgb, var(--glass) calc(var(--face-opacity) * 100%), transparent);
   pointer-events: none;
 }
+/* The canvas shows every face but the one in use. */
+.rig:not(.is-plain) .panel:not(.is-focused) .xterm { display: none; }
 .panel.is-focused .terminal-surface { pointer-events: auto; }
 /* Let touch pan the scrollback on the focused face; the cube keeps the rest. */
 .panel.is-focused .terminal-surface,

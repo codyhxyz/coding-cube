@@ -1,11 +1,15 @@
 import { capClipPath, capPadding, capSize, FACETS, faceLight, frontFace } from './facets.js';
+import { levelled, toView } from './orientation.js';
+import { stage } from './stage.js';
+import { TERMINAL_FONT, TERMINAL_THEME } from './terminals.js';
 
-// Draws the cube and the cube unfolded. Both are the same faces in the same places, so
-// both are built from FACETS and both are updated here.
+// The panels of the cube, and the cube unfolded. Both are the same faces in the same places,
+// so both are built from FACETS and both are updated here. stage.js paints behind the panels.
 export function createCubeView({ rig, net, shadow, onPick, onStepBack }) {
   let panels = new Map();
   let cells = new Map();
   let front = null;
+  stage.mount(rig, { font: TERMINAL_FONT, cursor: TERMINAL_THEME.cursor });
 
   // The prism's shape is data: styles.css owns the transforms and each panel carries only
   // its own angle, so the same rules draw a cube and a ten-face drum.
@@ -22,6 +26,7 @@ export function createCubeView({ rig, net, shadow, onPick, onStepBack }) {
     cells = new Map(FACETS.map((facet) => [facet.face, cell(facet, sides)]));
     rig.replaceChildren(...panels.values());
     net.replaceChildren(...cells.values());
+    stage.setFacets();
   }
 
   function panel(facet, count) {
@@ -61,10 +66,10 @@ export function createCubeView({ rig, net, shadow, onPick, onStepBack }) {
 
   return {
     build,
-    /** Lights every face for where the cube has turned to. */
+    /** Follows the cube to where it has turned. */
     turn(rotation) {
-      shadow.style.setProperty('--ry', `${rotation.y}deg`);
-      for (const facet of FACETS) panels.get(facet.face)?.style.setProperty('--lit', faceLight(facet, rotation).toFixed(3));
+      shadow.style.setProperty('--ry', `${toView(levelled(rotation)).y}deg`);
+      if (stage.plain) for (const facet of FACETS) panels.get(facet.face)?.style.setProperty('--lit', faceLight(facet, rotation).toFixed(3));
       const next = frontFace(rotation);
       if (next === front) return;
       cells.get(front)?.classList.remove('is-front');

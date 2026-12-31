@@ -35,20 +35,13 @@ import {
 } from '../public/app/workspace.js';
 import qrcode from 'qrcode-generator';
 import {
-  DAMPING,
-  DRAG_DAMPING,
-  DRAG_STOP_SPEED,
-  dragVelocity,
-  integrateDamped,
-  MAX_ANGULAR_SPEED,
-  MAX_DRAG_ANGULAR_SPEED,
   MAX_SETTLE_SECONDS,
   momentumDuration,
   momentumSliderValue,
   SETTLE_SECONDS,
   SpaceController,
-  STOP_SPEED,
 } from '../public/app/space.js';
+import { fromView, rotate, toView } from '../public/app/orientation.js';
 import { mintReply, prepareReply, sessionReply } from '../src/minter-contract.js';
 import { VENDOR_ASSETS } from '../src/vendor-assets.js';
 import { readCloudOptions, readServerOptions } from '../src/server/config.js';
@@ -503,19 +496,11 @@ assert.deepEqual(
 checkSwipeGate();
 checkSwipeNeighbours();
 
-const settled = integrateDamped(0, MAX_ANGULAR_SPEED, SETTLE_SECONDS);
+// How throws and drift fade is tests/engine.mjs's.
 assert.equal(SETTLE_SECONDS, 10, 'momentum should damp for ten seconds by default');
 assert.equal(MAX_SETTLE_SECONDS, 300, 'momentum slider should still reach five minutes');
-assert.ok(Math.abs(settled.velocity - STOP_SPEED) < 1e-10, 'maximum drift should reach the stop threshold smoothly');
-assert.ok(Math.abs(DAMPING - Math.log(600) / 10) < 1e-12, 'ambient drift should use ten-second damping by default');
 assert.deepEqual([momentumDuration(0), momentumDuration(50), momentumDuration(100)], [0, 30, 300], 'momentum slider should use a hyperbolic scale');
 assert.ok(Math.abs(momentumDuration(momentumSliderValue(10)) - 10) < 1e-10, 'slider should represent the ten-second default');
-
-const fling = dragVelocity(12, -6, 16);
-assert.ok(Math.abs(fling.x - 105) < 1e-10 && Math.abs(fling.y - 210) < 1e-10, 'drag velocity should preserve gesture direction and timing');
-assert.ok(Math.hypot(...Object.values(dragVelocity(1000, 1000, 8))) - MAX_DRAG_ANGULAR_SPEED < 1e-10, 'drag velocity should be capped');
-const dragSettled = integrateDamped(0, MAX_DRAG_ANGULAR_SPEED, SETTLE_SECONDS, DRAG_DAMPING);
-assert.ok(Math.abs(dragSettled.velocity - DRAG_STOP_SPEED) < 1e-10, 'drag inertia should settle in ten seconds by default');
 checkTwoInputSpace();
 
 const webOrigin = 'https://cube.example';
@@ -1640,33 +1625,36 @@ function checkTwoInputSpace() {
     });
     space.bind();
     space.setZeroGravity(false);
-    const initialY = space.rotation.y;
+    const initial = space.rotation;
+    // Degrees between two ways of being turned.
+    const between = (a, b) => (2 * Math.acos(Math.min(1, Math.abs(a.reduce((sum, value, i) => sum + value * b[i], 0)))) * 180) / Math.PI;
+    let clock = 0;
+    const settle = () => { while (space.orientation.step(clock)) clock += 16; };
 
     assert.equal(space.dragInput({ type: 'start', id: 'hand-left', x: 0, y: 0, time: 0 }), true);
     assert.equal(space.dragInput({ type: 'start', id: 'hand-right', x: 100, y: 0, time: 10 }), true);
     space.dragInput({ type: 'move', id: 'hand-right', x: 120, y: 0, time: 20 });
     assert.ok(Math.abs(space.zoom - 1.2) < 1e-12, 'two-hand span should scale the existing zoom');
-    assert.ok(Math.abs(space.rotation.y - initialY - 2.8) < 1e-12, 'two-hand midpoint should use the existing orbit math');
+    assert.ok(Math.abs(between(space.rotation, initial) - 2.8) < 1e-6, 'two hands should turn the cube by the point between them');
 
     space.dragInput({ type: 'end', id: 'hand-left', time: 30 });
     assert.equal(space.drag.id, 'hand-right', 'the remaining hand should continue without a jump');
     space.dragInput({ type: 'move', id: 'hand-right', x: 130, y: 0, time: 40 });
-    assert.ok(Math.abs(space.rotation.y - initialY - 5.6) < 1e-12, 'one-hand orbit should resume after rebaselining');
+    assert.ok(Math.abs(between(space.rotation, initial) - 5.6) < 1e-6, 'one-hand orbit should resume after rebaselining');
     space.dragInput({ type: 'end', id: 'hand-right', time: 50 });
     assert.equal(space.drag, null);
 
-    space.rotation = { x: -8, y: 700 };
-    space.focus(2);
-    assert.equal(space.rotation.y, 630, 'focusing after free spin should turn the short way, to the nearest equivalent view');
-    space.rotation = { x: -8, y: 0 };
     space.focus(3);
-    assert.equal(space.rotation.y, 90, 'one swipe should animate one step, not most of a turn');
+    settle();
+    assert.equal(frontFace(space.orientation.shown.turn), 3, 'focusing should bring the face to the front');
 
     const focusedZoom = space.zoom;
     space.focus(0);
     panelClasses.remove('is-focused');
     assert.equal(space.zoom, focusedZoom, 'a focused face is always full size, so focusing must not spend the zoom to come back to');
-    assert.deepEqual(space.rotation, { x: 0, y: 0 }, 'a face in use should be square on');
+    assert.ok(between(space.rotation, [0, 0, 0, 1]) < 1e-6, 'a face in use should be square on');
+    settle();
+    assert.deepEqual([space.orientation.shown.near, space.orientation.shown.push], [1, 0.5], 'a face in use should lie in the plane of the screen');
     let prevented = false;
     listeners.get('wheel')({ target, deltaY: 100, preventDefault() { prevented = true; } });
     assert.equal(space.zoom, focusedZoom, 'focused terminal state should own wheel input even when its DOM class is stale');
@@ -1700,9 +1688,20 @@ function checkTwoInputSpace() {
     space.stepBack();
     assert.equal(space.focused, null, 'stepping back should leave the face');
     assert.equal(frontFace(space.rotation), 0, 'the face you left should still be the one in front');
-    const before = space.rotation.y;
+    settle();
+    assert.equal(space.orientation.shown.near, 0, 'stepping back should end back in the room');
+    const before = toView(space.rotation);
     space.turnBy(0, 90);
-    assert.equal(space.rotation.y, before + 90, 'the arrow keys should turn the cube by a whole face');
+    const after = toView(space.rotation);
+    assert.ok(Math.abs(after.y - before.y - 90) < 1e-6 && Math.abs(after.x - before.x) < 1e-6, 'the arrow keys should turn the cube by a whole face');
+    for (let press = 0; press < 4; press += 1) space.turnBy(-45, 0);
+    assert.ok(Math.abs(toView(space.rotation).x + 90) < 1e-6, 'the arrow keys should stop at the top, not go over it');
+
+    space.dragInput({ type: 'start', x: 0, y: 0, time: 0 });
+    for (let i = 1; i <= 40; i += 1) space.dragInput({ type: 'move', x: 60 * Math.sin(i / 3), y: 60 * Math.cos(i / 3), time: i });
+    space.dragInput({ type: 'cancel', time: 41 });
+    space.turnBy(0, 90);
+    assert.ok(rotate(space.rotation, [0, -1, 0])[1] < 0 && Math.abs(rotate(space.rotation, [0, -1, 0])[0]) < 1e-6, 'the arrow keys should leave the cube level');
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
@@ -1771,7 +1770,7 @@ function checkSwipeNeighbours() {
     const facets = buildFacets(count);
     const sides = facets.filter((facet) => !facet.cap).sort((a, b) => a.ring - b.ring);
     for (const facet of facets) {
-      assert.equal(frontFace(facet.view, facets), facet.face, `looking at ${facet.name} should put it in front at ${count} faces`);
+      assert.equal(frontFace(fromView(facet.view), facets), facet.face, `looking at ${facet.name} should put it in front at ${count} faces`);
     }
     for (const [index, side] of sides.entries()) {
       const next = sides[(index + 1) % sides.length];

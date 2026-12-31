@@ -4,14 +4,28 @@ import { createOriginTransport } from './transport.js';
 import { accessoryKeyInput, commandKeyInput, commandPromptDirection, ctrlCode, promptLine } from './terminal-keys.js';
 import { OPENING } from './demo-programs.js';
 import { createLocalShell } from './local-shell.js';
-import { FitAddon } from '/vendor/addon-fit.mjs';
 import { WebglAddon } from '/vendor/addon-webgl.mjs';
 import { Terminal } from '/vendor/xterm.mjs';
+import { xtermSource } from './cells.js';
+import { cellSize } from './cube-canvas.js';
 import { FACETS } from './facets.js';
+import { stage } from './stage.js';
 
 // Output this recent means a face is doing something. Long enough to bridge the gaps between
 // an agent's redraws, short enough that a face going quiet shows while you are looking.
 const LIVE_MS = 1200;
+// xterm lays its scrollbar over the last of the width.
+const SCROLLBAR = 14;
+
+export const TERMINAL_FONT = {
+  family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+  size: 13,
+  lineHeight: 1.15,
+};
+
+// The canvas paints every face from its terminal's buffer. Only the face in use is opened as
+// a real xterm, over its own place on the canvas, and it is closed again on the way out: so
+// there is one terminal's worth of page, and one extra WebGL context, however many faces.
 
 export class TerminalFleet {
   // The transport is what a face is actually plugged into: today's loopback/Tailscale
@@ -21,7 +35,7 @@ export class TerminalFleet {
     this.slot = slot;
     this.transport = transport || createOriginTransport();
     this.entries = new Map();
-    this.resizeObserver = new ResizeObserver(() => this.fitAll());
+    stage.onFit(() => this.fitAll());
     this.onConnection = onConnection;
     this.onCtrlChange = onCtrlChange;
     // A face started or stopped printing, and a face lost its connection or got it back.
@@ -85,15 +99,13 @@ export class TerminalFleet {
     this.started = true;
     for (const facet of FACETS) {
       const host = document.getElementById(`terminal-${facet.face}`);
-      if (!host) continue;
-
       const term = new Terminal({
         cursorBlink: true,
         convertEol: true,
         scrollback: 5000,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-        fontSize: 13,
-        lineHeight: 1.15,
+        fontFamily: TERMINAL_FONT.family,
+        fontSize: TERMINAL_FONT.size,
+        lineHeight: TERMINAL_FONT.lineHeight,
         allowTransparency: true,
         theme: TERMINAL_THEME,
       });
@@ -119,23 +131,12 @@ export class TerminalFleet {
         return false;
       });
 
-      const fit = new FitAddon();
-      term.loadAddon(fit);
-      term.open(host);
-      unscalePointer(host);
-      this.#armStickyCtrl(term);
-
-      try {
-        const webgl = new WebglAddon();
-        webgl.onContextLoss(() => webgl.dispose());
-        term.loadAddon(webgl);
-      } catch (error) {
-        console.warn(`WebGL renderer unavailable for ${facet.name}; using xterm fallback`, error);
-      }
-      const entry = { facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null, live: 0 };
+      const source = xtermSource(term, TERMINAL_THEME);
+      const entry = { facet, host, term, source, webgl: null, inUse: false, ws: null, failures: 0, openedAt: 0, shell: null, live: 0 };
       term.onWriteParsed(() => this.#markLive(entry));
       this.entries.set(facet.face, entry);
-      this.resizeObserver.observe(host);
+      if (stage.plain) this.#open(entry);
+      this.#fit(entry);
       if (this.attached && isPageActive()) this.#connect(entry);
       else this.#openLocalShell(entry);
     }
@@ -144,21 +145,37 @@ export class TerminalFleet {
   focus(face) {
     const entry = this.entries.get(face);
     if (!entry) return;
+    if (face !== this.focusedFace) this.#putDown();
     this.focusedFace = face;
+    this.#open(entry);
     // Synchronous, inside the tap gesture: iOS only raises the soft keyboard
     // for a focus() that still carries user activation.
     entry.term.focus();
-    setTimeout(() => {
-      entry.fit.fit();
-      entry.term.focus();
-      this.#sendSize(entry);
-    }, 180);
+    if (!stage.plain && !entry.webgl) this.#pickUp(entry);
   }
 
   blur() {
-    this.entries.get(this.focusedFace)?.term.blur();
+    this.#putDown();
     this.focusedFace = null;
     this.setCtrlArmed(false);
+  }
+
+  /** The number of faces changed. The programs behind them keep running, and reattaching
+      replays their screens. */
+  rebuild() {
+    const wasAttached = this.attached;
+    this.detach();
+    for (const entry of this.entries.values()) {
+      entry.shell?.dispose();
+      entry.source.dispose();
+      entry.term.dispose();
+    }
+    this.entries.clear();
+    this.openCount = 0;
+    this.focusedFace = null;
+    this.started = false;
+    this.start();
+    if (wasAttached) this.attach();
   }
 
   sendKey(name) {
@@ -188,14 +205,7 @@ export class TerminalFleet {
   }
 
   fitAll() {
-    for (const entry of this.entries.values()) {
-      try {
-        entry.fit.fit();
-        this.#sendSize(entry);
-      } catch {
-        // Hidden or not yet laid out.
-      }
-    }
+    for (const entry of this.entries.values()) this.#fit(entry);
   }
 
   setWindowActive(active) {
@@ -203,6 +213,61 @@ export class TerminalFleet {
       entry.term.options.cursorBlink = active;
       if (this.attached && active && !entry.ws) this.#connect(entry);
     }
+  }
+
+  // Terminals are laid out from their panels, open or not, so the canvas and the real xterm
+  // agree on where every character goes.
+  #fit(entry) {
+    const { host, term } = entry;
+    // Computed styles, because offsetLeft and the like round to whole pixels, and a rounded
+    // origin is a line of text that jumps when xterm takes over from the canvas.
+    const read = (element, property) => Number.parseFloat(getComputedStyle(element)[property]);
+    const snap = (value) => Math.round(value * devicePixelRatio) / devicePixelRatio;
+    const [top, right, bottom, left] = ['Top', 'Right', 'Bottom', 'Left'].map((side) => read(host, `padding${side}`));
+    const [width, height] = [read(host, 'width'), read(host, 'height')];
+    const x = read(host.parentElement, 'paddingLeft');
+    const y = read(host.parentElement, 'paddingTop') + read(host.parentElement, 'gridTemplateRows');
+    const cell = cellSize(TERMINAL_FONT);
+    entry.glass = { x, y, width, height, radius: read(host, 'borderTopLeftRadius') };
+    entry.at = { x: snap(x + left), y: snap(y + top) };
+    const cols = Math.max(2, Math.floor((width - left - right - SCROLLBAR) / cell.width));
+    const rows = Math.max(1, Math.floor((height - top - bottom) / cell.height));
+    if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
+    this.#sendSize(entry);
+    this.#paint(entry);
+  }
+
+  #paint({ facet, glass, at, source, inUse }) {
+    stage.setFace(facet.face, { glass, grids: inUse ? [] : [{ source, ...at }] });
+  }
+
+  #open({ term, host }) {
+    if (term.element) return;
+    term.open(host);
+    this.#armStickyCtrl(term);
+  }
+
+  // The canvas keeps the text until xterm has drawn its own, so there is no blank between.
+  #pickUp(entry) {
+    entry.webgl = new WebglAddon();
+    entry.webgl.onContextLoss(() => entry.webgl?.dispose());
+    const drawn = entry.term.onRender(() => {
+      drawn.dispose();
+      if (!entry.webgl) return;
+      entry.inUse = true;
+      this.#paint(entry);
+    });
+    entry.term.loadAddon(entry.webgl);
+  }
+
+  #putDown() {
+    const entry = this.entries.get(this.focusedFace);
+    if (!entry) return;
+    entry.term.blur();
+    entry.webgl?.dispose();
+    entry.webgl = null;
+    entry.inUse = false;
+    this.#paint(entry);
   }
 
   #markLive(entry) {
@@ -328,54 +393,6 @@ export class TerminalFleet {
 
 }
 
-// xterm.js turns a mouse position into a cell by assuming the terminal is drawn at its
-// layout size. A focused face is not: the cube's zoom and perspective still scale it
-// (about 8% at rest), so every click landed further right and lower than it was aimed —
-// measured, a click on Herdr's "Face 4" tab opened the "+" beside it. A face is a whole
-// Herdr window driven by clicks, so the position has to be true. Each mouse event over a
-// scaled terminal is replaced by one at the point it would have had unscaled.
-const POINTER_EVENTS = ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'wheel'];
-const unscaled = new WeakSet();
-
-function unscalePointer(host) {
-  for (const type of POINTER_EVENTS) {
-    host.addEventListener(type, (event) => {
-      if (unscaled.has(event)) return;
-      const screen = host.querySelector('.xterm-screen');
-      if (!screen?.offsetWidth || !screen.offsetHeight) return;
-      const rect = screen.getBoundingClientRect();
-      const scaleX = rect.width / screen.offsetWidth;
-      const scaleY = rect.height / screen.offsetHeight;
-      if (Math.abs(scaleX - 1) < 0.005 && Math.abs(scaleY - 1) < 0.005) return;
-      event.stopImmediatePropagation();
-      event.preventDefault();
-      const init = {
-        bubbles: event.bubbles,
-        cancelable: event.cancelable,
-        composed: event.composed,
-        view: event.view,
-        detail: event.detail,
-        screenX: event.screenX,
-        screenY: event.screenY,
-        clientX: rect.left + (event.clientX - rect.left) / scaleX,
-        clientY: rect.top + (event.clientY - rect.top) / scaleY,
-        ctrlKey: event.ctrlKey,
-        shiftKey: event.shiftKey,
-        altKey: event.altKey,
-        metaKey: event.metaKey,
-        button: event.button,
-        buttons: event.buttons,
-        relatedTarget: event.relatedTarget,
-      };
-      const copy = event instanceof WheelEvent
-        ? new WheelEvent(type, { ...init, deltaX: event.deltaX, deltaY: event.deltaY, deltaZ: event.deltaZ, deltaMode: event.deltaMode })
-        : new MouseEvent(type, init);
-      unscaled.add(copy);
-      event.target.dispatchEvent(copy);
-    }, true);
-  }
-}
-
 function jumpPrompt(term, prompts, direction) {
   const buffer = term.buffer.active;
   const atBottom = buffer.viewportY === buffer.baseY;
@@ -385,7 +402,7 @@ function jumpPrompt(term, prompts, direction) {
   else if (direction > 0 && !atBottom) term.scrollToBottom();
 }
 
-const TERMINAL_THEME = {
+export const TERMINAL_THEME = {
   // Alpha 0 in hex: the WebGL renderer reads the word `transparent` as opaque black.
   background: '#070b1200',
   foreground: '#e3ece6',

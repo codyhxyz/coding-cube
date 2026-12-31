@@ -11,10 +11,10 @@
   import { AttachAddon } from '/vendor/addon-attach.mjs';
   import { Terminal } from '/vendor/xterm.mjs';
   import { xtermSource } from '/app/cells.js';
-  import { createCubeCanvas } from '/app/cube-canvas.js';
-  import { buildFacets, drumScale } from '/app/facets.js';
-  import { createOrientation, rotate } from '/app/orientation.js';
-  import { nearestFace, placeFaces } from '/app/prism.js';
+  import { cellSize, createCubeCanvas } from '/app/cube-canvas.js';
+  import { buildFacets, drumScale, faceLight, frontFace } from '/app/facets.js';
+  import { createOrientation } from '/app/orientation.js';
+  import { facetDepth, placeFaces } from '/app/prism.js';
 
   const query = new URLSearchParams(location.search);
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
@@ -24,7 +24,7 @@
   const canvas = document.querySelector('canvas');
   const glassColour = '#070b12';
   const theme = {
-    background: '#00000000', foreground: '#e7edf5', cursor: '#64c7e8', surface: glassColour,
+    background: glassColour, foreground: '#e7edf5', cursor: '#64c7e8',
     black: '#020617', red: '#fb7185', green: '#34d399', yellow: '#facc15',
     blue: '#60a5fa', magenta: '#c084fc', cyan: '#22d3ee', white: '#e5e7eb',
     brightBlack: '#64748b', brightRed: '#fda4af', brightGreen: '#86efac', brightYellow: '#fde68a',
@@ -32,21 +32,20 @@
   };
   const cube = () => Math.min(0.6 * Math.min(innerWidth, innerHeight), 580) & ~1;
 
-  let now = 0;
+  const font = { family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace', size: 12, lineHeight: 1.12 };
   const cubeTurn = createOrientation({ onChange: () => engine.request() });
   const engine = createCubeCanvas({
     canvas,
-    font: { family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace', size: 12, lineHeight: 1.12 },
+    font,
     colours: { glass: glassColour, cursor: theme.cursor },
     pose(time) {
-      now = time;
       const more = cubeTurn.step(time);
-      return { turn: cubeTurn.shown.turn, scale: drum * cubeTurn.shown.zoom, cube: cube(), opacity: Number(query.get('opacity') || 1), more };
+      const { turn, zoom, near, push } = cubeTurn.shown;
+      const away = drum * zoom;
+      return { turn, scale: away + (1 - away) * near, push: push * cube(), cube: cube(), opacity: Number(query.get('opacity') || 1), more };
     },
-    // The light in the icon: a lamp above, left of and in front of the cube.
     shell(facet) {
-      const [x, y, z] = rotate(cubeTurn.shown.turn, places.find((place) => place.face === facet.face).normal);
-      const lit = Math.max(0, Math.min(1, (-0.45 * x - 0.8 * y + 0.4 * z + 0.25) / 1.15));
+      const lit = faceLight(facet, cubeTurn.shown.turn);
       return [17 + 39 * lit, 73 + 79 * lit, 46 + 61 * lit].map((value) => value / 255);
     },
     onMetrics: () => fit(),
@@ -79,7 +78,7 @@
   function fit() {
     const rim = Math.round(cube() * 0.028);
     const pane = { width: cube() - 2 * rim, height: cube() - 4 * rim, radius: rim * 0.4 };
-    const { width, height } = engine.cell;
+    const { width, height } = cellSize(font);
     for (const entry of terminals) {
       const face = cube() * places.find((place) => place.face === entry.facet.face).size;
       // A wide drum's cap is bigger than a side, and only the middle of it is a safe square.
@@ -97,6 +96,7 @@
 
   canvas.addEventListener('pointerdown', (event) => {
     canvas.setPointerCapture(event.pointerId);
+    cubeTurn.approach(0, 0);
     cubeTurn.grab(event.clientX, event.clientY, event.timeStamp);
   });
   canvas.addEventListener('pointermove', (event) => cubeTurn.drag(event.clientX, event.clientY, event.timeStamp));
@@ -111,10 +111,13 @@
     const digit = /^Digit(\d)$/.exec(event.code)?.[1];
     if (event.shiftKey && digit) {
       const facet = facets[(Number(digit) + 9) % 10];
-      if (facet) cubeTurn.lookAt(facet.view, 1 / drum);
+      if (facet) {
+        cubeTurn.lookAt(facet.view);
+        cubeTurn.approach(1, facetDepth(facet, facets.length));
+      }
     } else if (event.shiftKey && event.key.startsWith('Arrow')) cubeTurn.level();
     else {
-      const front = terminals.find((entry) => entry.facet.face === nearestFace(places, cubeTurn.shown.turn));
+      const front = terminals.find((entry) => entry.facet.face === frontFace(cubeTurn.shown.turn, facets));
       const data = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b' }[event.key]
         ?? (event.key.length === 1 ? (event.ctrlKey ? String.fromCharCode(event.key.charCodeAt(0) & 31) : event.key) : '');
       if (data) front.term.input(data);

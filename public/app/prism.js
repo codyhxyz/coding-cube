@@ -8,17 +8,20 @@ import { rotate, turn } from './orientation.js';
 /** `perspective: 3400px` in styles.css. */
 export const PERSPECTIVE = 3400;
 
+/** How far a face is from the middle of the prism, in cube widths. */
+export function facetDepth(facet, count) {
+  return facet.cap ? 0.5 : 0.5 / Math.tan(Math.PI / (count - 2));
+}
+
 /**
  * One entry per facet: its width in cubes, the axes and centre that carry it into the
  * prism, and its outline in its own coordinates, from -0.5 to 0.5.
  */
 export function placeFaces(facets) {
   const sides = facets.filter((facet) => !facet.cap).length;
-  const apothem = 0.5 / Math.tan(Math.PI / sides);
   const square = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
   return facets.map((facet) => {
     const way = turn(facet.cap ? [1, 0, 0] : [0, 1, 0], facet.angle);
-    const normal = rotate(way, [0, 0, 1]);
     const wide = facet.cap && sides !== 4;
     return {
       face: facet.face,
@@ -26,8 +29,7 @@ export function placeFaces(facets) {
       outline: wide ? capOutline(sides, facet.angle) : square,
       right: rotate(way, [1, 0, 0]),
       down: rotate(way, [0, 1, 0]),
-      normal,
-      centre: normal.map((value) => value * (facet.cap ? 0.5 : apothem)),
+      centre: rotate(way, [0, 0, facetDepth(facet, facets.length)]),
     };
   });
 }
@@ -39,11 +41,6 @@ function capOutline(sides, angle) {
     const phi = ((vertex + 0.5) * 2 * Math.PI) / sides;
     return [Math.sin(phi) / 2, (flip * Math.cos(phi)) / 2];
   });
-}
-
-/** The face nearest the viewer. */
-export function nearestFace(places, q) {
-  return places.reduce((best, place) => (rotate(q, place.normal)[2] > rotate(q, best.normal)[2] ? place : best)).face;
 }
 
 /**

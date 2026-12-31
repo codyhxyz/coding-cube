@@ -30,8 +30,8 @@ export function palette(theme) {
 export function xtermSource(term, theme) {
   const colours = palette(theme);
   const foreground = hex(theme.foreground);
-  // What inverse video swaps in for a default background, which is transparent here.
-  const background = hex(theme.surface);
+  // Only inverse video paints this: a default background is left to the glass behind it.
+  const background = hex(theme.background);
   let cursorHidden = false;
   const source = {
     onChange: () => {},

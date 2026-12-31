@@ -11,6 +11,8 @@ import {
   MIN_FACE_COUNT,
 } from './face-count.js';
 
+import { rotate, turn } from './orientation.js';
+
 export {
   DEFAULT_FACE_COUNT as DEFAULT_FACES,
   MAX_FACE_COUNT as MAX_FACES,
@@ -80,13 +82,17 @@ export function drumScale(count = DEFAULT_FACE_COUNT) {
 // it would shave off the border and the 8px radius that make the cube's top face what
 // it is. Every value below is null at six faces so nothing is applied at all.
 export function capSize(count) {
-  const sides = sideCount(count);
-  // Circumdiameter = W / sin(180/S), and drumScale() is sin(180/S) / sin(45).
-  return sides === 4 ? null : `calc(var(--cube) * ${round(Math.SQRT2 / drumScale(count))})`;
+  return sideCount(count) === 4 ? null : `calc(var(--cube) * ${round(capWidth(count))})`;
+}
+
+// Circumdiameter = W / sin(180/S), and drumScale() is sin(180/S) / sin(45).
+function capWidth(count) {
+  return Math.SQRT2 / drumScale(count);
 }
 
 // Content has to live inside the polygon, not inside its bounding box, or the header
-// bar sits in a clipped-away corner and the face loses its name.
+// bar sits in a clipped-away corner and the face loses its name. It is also never bigger
+// than a side: a face in use is drawn at full size, and --cube is what fits the screen.
 export function capPadding(count) {
   const sides = sideCount(count);
   if (sides === 4) return null;
@@ -98,8 +104,9 @@ export function capPadding(count) {
     const angle = edge * step;
     return apothem / (Math.abs(Math.cos(angle)) + Math.abs(Math.sin(angle)));
   }));
-  // The element is 2 units across for a circumradius of 1, so this is a fraction of it.
-  return `${round(50 * (1 - half))}%`;
+  // The polygon is 2 units across, so `half` is also the square's share of the cap.
+  const width = capWidth(count);
+  return `calc(var(--cube) * ${round((width - Math.min(1, half * width)) / 2)})`;
 }
 
 // The drum's cross-section, drawn in the cap's own coordinates.
@@ -139,25 +146,16 @@ export function neighbourFace(face, direction, side = face, facets = FACETS) {
   return null;
 }
 
-// Which way a face points once the rig has turned, under the rotateX(rx) rotateY(ry) that
-// styles.css applies: x is right, y is down and z is towards the viewer.
+// Which way a face points once the cube has turned: x is right, y is down and z is towards
+// the viewer. `rotation` is a quaternion, as orientation.js keeps it.
 function normal(facet, rotation) {
-  const rx = radians(rotation.x);
-  const ry = radians(rotation.y);
-  const a = radians(facet.angle);
-  const [nx, ny, nz] = facet.cap ? [0, -Math.sin(a), Math.cos(a)] : [Math.sin(a), 0, Math.cos(a)];
-  const depth = Math.cos(ry) * nz - Math.sin(ry) * nx;
-  return {
-    x: Math.cos(ry) * nx + Math.sin(ry) * nz,
-    y: Math.cos(rx) * ny - Math.sin(rx) * depth,
-    z: Math.sin(rx) * ny + Math.cos(rx) * depth,
-  };
+  return rotate(rotation, rotate(turn(facet.cap ? [1, 0, 0] : [0, 1, 0], facet.angle), [0, 0, 1]));
 }
 
 /** The face nearest the viewer. */
 export function frontFace(rotation, facets = FACETS) {
   return facets.reduce((best, facet) => {
-    const { z } = normal(facet, rotation);
+    const [, , z] = normal(facet, rotation);
     return z > best.z ? { z, face: facet.face } : best;
   }, { z: -Infinity, face: null }).face;
 }
@@ -166,12 +164,8 @@ export function frontFace(rotation, facets = FACETS) {
 // cube. It is the light in the icon: the top brightest, the left in between, the right in
 // shade. The lamp stays put, so turning the cube is what changes a face's colour.
 export function faceLight(facet, rotation) {
-  const { x, y, z } = normal(facet, rotation);
+  const [x, y, z] = normal(facet, rotation);
   return Math.max(0, Math.min(1, (-0.45 * x - 0.8 * y + 0.4 * z + 0.25) / 1.15));
-}
-
-function radians(degrees) {
-  return (degrees * Math.PI) / 180;
 }
 
 function sideCount(count) {

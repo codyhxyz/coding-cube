@@ -1,41 +1,16 @@
 import { isPageActive, onPageActivity } from './activity.js';
 import { FACETS } from './facets.js';
+import { createOrientation, DRIFT, levelled, toView } from './orientation.js';
+import { facetDepth } from './prism.js';
+import { stage } from './stage.js';
 
 export const SETTLE_SECONDS = 10;
 export const MAX_SETTLE_SECONDS = 300;
-export const MAX_ANGULAR_SPEED = 6;
-export const STOP_SPEED = 0.01;
-export const DAMPING = Math.log(MAX_ANGULAR_SPEED / STOP_SPEED) / SETTLE_SECONDS;
-export const MAX_DRAG_ANGULAR_SPEED = 540;
-export const DRAG_STOP_SPEED = 2;
-export const DRAG_DAMPING = Math.log(MAX_DRAG_ANGULAR_SPEED / DRAG_STOP_SPEED) / SETTLE_SECONDS;
-const DRAG_SENSITIVITY = 0.28;
-const TURN_MS = 420;
 // How far the cube turns when you step back from a face: enough to see it is a cube, with
 // the face you left still the one in front.
 const STEP_BACK = { x: -22, y: 34 };
-const DRAG_SAMPLE_TIMEOUT_MS = 80;
-const MIN_ZOOM = 0.72;
-const MAX_ZOOM = 1.42;
-
-export function integrateDamped(position, velocity, seconds, damping = DAMPING) {
-  const decay = Math.exp(-damping * seconds);
-  return {
-    position: position + velocity * -Math.expm1(-damping * seconds) / damping,
-    velocity: velocity * decay,
-  };
-}
-
-export function dragVelocity(dx, dy, milliseconds) {
-  const seconds = Math.max(8, milliseconds) / 1000;
-  const velocity = { x: -dy * DRAG_SENSITIVITY / seconds, y: dx * DRAG_SENSITIVITY / seconds };
-  const speed = Math.hypot(velocity.x, velocity.y);
-  if (speed > MAX_DRAG_ANGULAR_SPEED) {
-    velocity.x *= MAX_DRAG_ANGULAR_SPEED / speed;
-    velocity.y *= MAX_DRAG_ANGULAR_SPEED / speed;
-  }
-  return velocity;
-}
+// How the cube is already turning when somebody arrives, in degrees a second.
+const ADRIFT = [3.6, 4.8];
 
 export function momentumDuration(sliderValue) {
   const position = clamp(Number(sliderValue), 0, 100) / 100;
@@ -47,6 +22,7 @@ export function momentumSliderValue(seconds) {
   return 900 * duration / (1 + 8 * duration);
 }
 
+// What a hand, a pointer or a key means to the cube. How it moves is orientation.js's.
 export class SpaceController {
   constructor({ viewport, rig, onFocus, onMove, onRelease } = {}) {
     this.viewport = viewport;
@@ -54,23 +30,35 @@ export class SpaceController {
     this.onFocus = onFocus || (() => {});
     this.onMove = onMove || (() => {});
     this.onRelease = onRelease || (() => {});
-    this.rotation = { ...STEP_BACK };
-    this.velocity = { x: 3.6, y: 4.8 };
-    this.inertia = false;
-    this.zoom = 1;
     this.focused = null;
     this.drag = null;
-    this.frame = 0;
-    this.turningUntil = 0;
-    this.settleSeconds = SETTLE_SECONDS;
-    this.zeroGravity = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.windowActive = isPageActive();
-    this.lastTick = Date.now();
-    this.settleAt = this.lastTick + this.settleSeconds * 1000;
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.zeroGravity = !still;
+    this.orientation = createOrientation({
+      view: STEP_BACK,
+      settleSeconds: SETTLE_SECONDS,
+      ...(still && { easeMs: 0 }),
+      onChange: () => stage.request(),
+    });
+    this.orientation.paused = !isPageActive();
+  }
+
+  /** Which way the cube is turned, or is turning to: a quaternion, for facets.js to read. */
+  get rotation() {
+    return this.orientation.turn;
+  }
+
+  get zoom() {
+    return this.orientation.zoom;
+  }
+
+  get settleSeconds() {
+    return this.orientation.settleSeconds;
   }
 
   bind() {
-    this.#apply();
+    stage.onFrame((now) => this.#frame(now));
+    stage.request();
 
     this.viewport.addEventListener('pointerdown', (event) => this.#pointerDown(event));
     this.viewport.addEventListener('pointermove', (event) => this.#pointerMove(event));
@@ -89,66 +77,35 @@ export class SpaceController {
       this.stepBack();
     }, true);
 
-    if (!this.zeroGravity) this.velocity = { x: 0, y: 0 };
-    this.#schedule();
+    this.#drift();
   }
 
   setMomentumDuration(seconds) {
-    const now = Date.now();
-    this.#advance(now);
-    this.settleSeconds = clamp(Number(seconds), 0, MAX_SETTLE_SECONDS);
-    if (!this.zeroGravity || !this.settleSeconds) {
-      this.velocity = { x: 0, y: 0 };
-      this.inertia = false;
-      this.#pause();
-      return;
-    }
-
-    if (!Math.hypot(this.velocity.x, this.velocity.y)) this.velocity = { x: 3.6, y: 4.8 };
-    this.lastTick = now;
-    this.settleAt = now + this.settleSeconds * 1000;
-    this.#schedule();
+    this.orientation.settleSeconds = clamp(Number(seconds), 0, MAX_SETTLE_SECONDS);
+    if (!this.settleSeconds) this.orientation.stop();
+    else if (!this.orientation.coasting) this.#drift();
   }
 
   setZeroGravity(enabled) {
     this.zeroGravity = enabled;
-    if (!enabled) {
-      this.velocity = { x: 0, y: 0 };
-      this.inertia = false;
-      this.#pause();
-      return;
-    }
-
-    const now = Date.now();
-    this.velocity = { x: 3.6, y: 4.8 };
-    this.inertia = false;
-    this.lastTick = now;
-    this.settleAt = now + this.settleSeconds * 1000;
-    this.#schedule();
+    if (enabled) this.#drift();
+    else this.orientation.stop();
   }
 
   focus(face) {
     const facet = FACETS.find((item) => item.face === face);
     if (!facet) return;
-    const now = Date.now();
-    this.#advance(now);
     this.focused = face;
-    this.velocity = { x: 0, y: 0 };
-    this.inertia = false;
-    this.#pause();
-    // Drags and drift wind the rotation freely, so the stored view is only correct modulo
-    // a turn. Land on the equivalent nearest where the rig already is, or the 420ms
-    // transition takes the long way round and a swipe left animates to the right.
-    this.rotation = { x: nearestTurn(facet.view.x, this.rotation.x), y: nearestTurn(facet.view.y, this.rotation.y) };
     this.#markPanels();
-    this.#turn();
+    this.orientation.lookAt(facet.view);
+    this.orientation.approach(1, facetDepth(facet, FACETS.length));
     this.onFocus(face);
-    this.#schedule();
   }
 
   release() {
     this.focused = null;
     this.#markPanels();
+    this.orientation.approach(0, 0);
     this.onRelease();
   }
 
@@ -158,20 +115,15 @@ export class SpaceController {
     if (!facet) return;
     this.release();
     // A cap is looked at along the axis, so stepping back from it is tipping it away.
-    const x = facet.cap ? facet.view.x * 0.6 : STEP_BACK.x;
-    this.rotation = { x: nearestTurn(x, this.rotation.x), y: this.rotation.y + STEP_BACK.y };
-    this.#turn();
+    this.orientation.lookAt({ x: facet.cap ? facet.view.x * 0.6 : STEP_BACK.x, y: facet.view.y + STEP_BACK.y });
   }
 
-  /** Turns the cube by whole steps, for the arrow keys. */
+  /** Turns the cube by whole steps, for the arrow keys. It comes out level. */
   turnBy(x, y) {
     if (this.focused !== null || this.drag) return;
-    this.#advance(Date.now());
-    this.velocity = { x: 0, y: 0 };
-    this.inertia = false;
-    this.#pause();
-    this.rotation = { x: this.rotation.x + x, y: this.rotation.y + y };
-    this.#turn();
+    const view = toView(levelled(this.rotation));
+    // As far as looking straight down on it: any further is upside down, and level is not.
+    this.orientation.lookAt({ x: clamp(view.x + x, -90, 90), y: view.y + y });
   }
 
   dragInput({ type, id = 'hand', x = 0, y = 0, time = performance.now(), panelFace: startFace = null } = {}) {
@@ -179,32 +131,13 @@ export class SpaceController {
       if (this.drag) {
         if (this.drag.second || this.drag.id === id || typeof this.drag.id !== typeof id) return false;
         this.drag.second = { id, x, y };
-        this.drag.pair = inputPair(this.drag, this.drag.second);
-        this.drag.velocity = { x: 0, y: 0 };
-        this.drag.time = time;
         this.drag.moved = true;
         this.drag.panelFace = null;
+        this.#grab(time);
         return true;
       }
-
-      const now = Date.now();
-      this.#advance(now);
-      this.#pause();
-      this.velocity = { x: 0, y: 0 };
-      this.inertia = false;
-      this.drag = {
-        id,
-        x,
-        y,
-        time,
-        velocity: { x: 0, y: 0 },
-        distance: 0,
-        moved: false,
-        panelFace: startFace,
-        second: null,
-        pair: null,
-      };
-      this.rig.classList.add('is-moving');
+      this.drag = { id, x, y, distance: 0, moved: false, panelFace: startFace, second: null };
+      this.#grab(time);
       document.body.classList.add('is-dragging');
       return true;
     }
@@ -213,79 +146,47 @@ export class SpaceController {
 
     if (type === 'move') {
       const input = this.drag.id === id ? this.drag : this.drag.second;
-      const previous = this.drag.second ? this.drag.pair : { x: input.x, y: input.y, span: 0 };
+      const previous = inputPair(this.drag);
       input.x = x;
       input.y = y;
-      const next = this.drag.second ? inputPair(this.drag, this.drag.second) : input;
-      const dx = next.x - previous.x;
-      const dy = next.y - previous.y;
-      const spanDelta = (next.span || 0) - (previous.span || 0);
-
-      if (this.drag.second) {
-        if (previous.span > 1) this.zoom = clamp(this.zoom * next.span / previous.span, MIN_ZOOM, MAX_ZOOM);
-        this.drag.pair = next;
-      }
-      this.drag.distance += Math.hypot(dx, dy) + Math.abs(spanDelta);
+      const next = inputPair(this.drag);
+      if (previous.span > 1) this.orientation.zoomBy(next.span / previous.span);
+      this.drag.distance += Math.hypot(next.x - previous.x, next.y - previous.y) + Math.abs(next.span - previous.span);
       if (this.drag.distance > 4) this.drag.moved = true;
-
-      this.rotation.y += dx * DRAG_SENSITIVITY;
-      this.rotation.x -= dy * DRAG_SENSITIVITY;
-      if (dx || dy) {
-        this.drag.velocity = dragVelocity(dx, dy, time - this.drag.time);
-        this.drag.time = time;
-      } else if (spanDelta) {
-        this.drag.velocity = { x: 0, y: 0 };
-        this.drag.time = time;
-      }
       if (this.focused !== null) this.release();
-      this.#apply();
+      this.orientation.drag(next.x, next.y, time);
       return true;
     }
 
     if (type !== 'end' && type !== 'cancel') return false;
     if (this.drag.second) {
-      if (this.drag.id === id) {
-        this.drag.id = this.drag.second.id;
-        this.drag.x = this.drag.second.x;
-        this.drag.y = this.drag.second.y;
-      }
+      if (this.drag.id === id) Object.assign(this.drag, this.drag.second);
       this.drag.second = null;
-      this.drag.pair = null;
-      this.drag.velocity = { x: 0, y: 0 };
-      this.drag.time = time;
+      this.#grab(time);
       return true;
     }
 
-    const { moved, panelFace, time: lastMoveTime, velocity } = this.drag;
+    const { moved, panelFace } = this.drag;
     this.drag = null;
     document.body.classList.remove('is-dragging');
 
-    if (type === 'end' && !moved && panelFace !== null) {
-      this.focus(panelFace);
-      return true;
-    }
-
+    if (type === 'end' && !moved && panelFace !== null) this.focus(panelFace);
     // Tapping away is the touch equivalent of Shift+Escape, which phones do not have.
-    if (type === 'end' && !moved && this.focused !== null) {
-      this.stepBack();
-      return true;
-    }
-
-    const speed = Math.hypot(velocity.x, velocity.y);
-    if (!this.zeroGravity || type === 'cancel' || time - lastMoveTime > DRAG_SAMPLE_TIMEOUT_MS || speed <= DRAG_STOP_SPEED) {
-      this.velocity = { x: 0, y: 0 };
-      this.inertia = false;
-      this.#pause();
-      return true;
-    }
-
-    const now = Date.now();
-    this.velocity = velocity;
-    this.inertia = true;
-    this.lastTick = now;
-    this.settleAt = now + this.settleSeconds * 1000;
-    this.#schedule();
+    else if (type === 'end' && !moved && this.focused !== null) this.stepBack();
+    else if (type === 'end' && this.zeroGravity) this.orientation.release(time);
+    else this.orientation.stop();
+    stage.request();
     return true;
+  }
+
+  // One hand, or the point between two: a second one joining or leaving takes hold afresh.
+  #grab(time) {
+    const { x, y } = inputPair(this.drag);
+    this.orientation.grab(x, y, time);
+  }
+
+  #drift() {
+    if (this.zeroGravity && this.settleSeconds && this.focused === null) this.orientation.spin(...ADRIFT, DRIFT);
   }
 
   #pointerDown(event) {
@@ -309,8 +210,8 @@ export class SpaceController {
   #pointerMove(event) {
     if (!this.drag) {
       // movementX/Y is only populated for a mouse; touch would feed it undefined.
-      if (this.zeroGravity && this.focused === null && event.pointerType === 'mouse') {
-        this.#kick(event.movementX, event.movementY, 0.008);
+      if (this.zeroGravity && this.settleSeconds && this.focused === null && event.pointerType === 'mouse') {
+        this.orientation.nudge(-event.movementY * 0.008, event.movementX * 0.008);
       }
       return;
     }
@@ -328,110 +229,38 @@ export class SpaceController {
   #wheel(event) {
     if (this.focused !== null) return;
     event.preventDefault();
-    this.zoom = clamp(this.zoom - event.deltaY * 0.0012, MIN_ZOOM, MAX_ZOOM);
-    this.#apply();
-  }
-
-  #kick(dx, dy, strength) {
-    if (!this.zeroGravity || this.inertia || Date.now() < this.turningUntil || (!dx && !dy)) return;
-    const now = Date.now();
-    this.#advance(now);
-    this.velocity.y += dx * strength;
-    this.velocity.x -= dy * strength;
-    const speed = Math.hypot(this.velocity.x, this.velocity.y);
-    if (speed > MAX_ANGULAR_SPEED) {
-      this.velocity.x *= MAX_ANGULAR_SPEED / speed;
-      this.velocity.y *= MAX_ANGULAR_SPEED / speed;
-    }
-    this.settleAt = now + this.settleSeconds * 1000;
-    this.#schedule();
-  }
-
-  #advance(now) {
-    const end = Math.min(now, this.settleAt);
-    const seconds = Math.max(0, end - this.lastTick) / 1000;
-    const damping = (this.inertia ? DRAG_DAMPING : DAMPING) * SETTLE_SECONDS / (this.settleSeconds || SETTLE_SECONDS);
-    if (seconds) {
-      const x = integrateDamped(this.rotation.x, this.velocity.x, seconds, damping);
-      const y = integrateDamped(this.rotation.y, this.velocity.y, seconds, damping);
-      this.rotation = { x: x.position, y: y.position };
-      this.velocity = { x: x.velocity, y: y.velocity };
-    }
-    this.lastTick = now;
-    const stopSpeed = this.inertia ? DRAG_STOP_SPEED : STOP_SPEED;
-    if (now >= this.settleAt || Math.hypot(this.velocity.x, this.velocity.y) <= stopSpeed) {
-      this.velocity = { x: 0, y: 0 };
-      this.inertia = false;
-    }
-  }
-
-  #schedule() {
-    if (this.frame || this.drag || this.focused !== null || !this.zeroGravity || !this.windowActive || !Math.hypot(this.velocity.x, this.velocity.y)) return;
-    this.rig.classList.add('is-moving');
-    this.frame = requestAnimationFrame(() => {
-      this.frame = 0;
-      if (!this.windowActive || document.hidden) return;
-      this.#advance(Date.now());
-      this.#apply();
-      this.#schedule();
-    });
-  }
-
-  #pause() {
-    if (this.frame) cancelAnimationFrame(this.frame);
-    this.frame = 0;
-    this.rig.classList.remove('is-moving');
+    this.orientation.zoomBy(1 - event.deltaY * 0.0012 / this.zoom);
   }
 
   #setWindowActive(active) {
-    this.windowActive = active;
-    if (active) {
-      this.#schedule();
-      return;
-    }
-    if (this.drag) {
+    this.orientation.paused = !active;
+    if (!active && this.drag) {
       const ids = [this.drag.id, this.drag.second?.id].filter((id) => id !== undefined);
       for (const id of ids) {
         if (typeof id === 'number' && this.viewport.hasPointerCapture(id)) this.viewport.releasePointerCapture(id);
         this.dragInput({ type: 'cancel', id });
       }
     }
-    this.#pause();
+    stage.request();
   }
 
   #markPanels() {
     this.rig.querySelectorAll('.panel').forEach((panel) => {
       panel.classList.toggle('is-focused', Number(panel.dataset.face) === this.focused);
     });
-    this.rig.classList.toggle('is-focused', this.focused !== null);
   }
 
-  // Goes to the current rotation over TURN_MS rather than at once.
-  #turn() {
-    this.turningUntil = Date.now() + TURN_MS;
-    this.#apply();
-  }
-
-  #apply() {
-    this.rig.classList.toggle('is-turning', !this.drag && Date.now() < this.turningUntil);
-    this.rig.style.setProperty('--rx', `${this.rotation.x}deg`);
-    this.rig.style.setProperty('--ry', `${this.rotation.y}deg`);
-    this.rig.style.setProperty('--scale', String(this.zoom));
-    this.onMove(this.rotation);
-    if (!this.frame && !this.drag && !Math.hypot(this.velocity.x, this.velocity.y)) this.rig.classList.remove('is-moving');
+  #frame(now) {
+    const more = this.orientation.step(now);
+    this.rig.classList.toggle('is-moving', more || this.drag !== null);
+    this.onMove(this.orientation.shown.turn);
+    return { ...this.orientation.shown, more };
   }
 }
 
-function inputPair(a, b) {
-  return {
-    x: (a.x + b.x) / 2,
-    y: (a.y + b.y) / 2,
-    span: Math.hypot(a.x - b.x, a.y - b.y),
-  };
-}
-
-function nearestTurn(angle, current) {
-  return angle + 360 * Math.round((current - angle) / 360);
+function inputPair({ x, y, second }) {
+  if (!second) return { x, y, span: 0 };
+  return { x: (x + second.x) / 2, y: (y + second.y) / 2, span: Math.hypot(x - second.x, y - second.y) };
 }
 
 function clamp(value, min, max) {

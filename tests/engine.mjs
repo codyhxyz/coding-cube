@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import xterm from '@xterm/xterm';
 import { CURSOR, STYLE, pack, palette, rowSource, xtermSource } from '../public/app/cells.js';
-import { buildFacets, capClipPath, capSize, drumScale, frontFace } from '../public/app/facets.js';
-import { createOrientation, fromView, levelled, rotate, slerp, turn } from '../public/app/orientation.js';
-import { faceMatrix, isFacing, nearestFace, PERSPECTIVE, placeFaces } from '../public/app/prism.js';
+import { buildFacets, capClipPath, capPadding, capSize, drumScale, frontFace } from '../public/app/facets.js';
+import { createOrientation, DRIFT, fromView, levelled, rotate, toView, turn } from '../public/app/orientation.js';
+import { facetDepth, faceMatrix, isFacing, PERSPECTIVE, placeFaces } from '../public/app/prism.js';
 
 const near = (actual, expected, message, tolerance = 1e-6) => {
   actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < tolerance, `${message}: ${actual} is not ${expected}`));
@@ -67,17 +67,49 @@ function checkSettling() {
   while (cube.step(now)) now += 16;
   assert.ok(now > 9000 && now < 11000, `a full throw settles in about ten seconds, not ${now}ms`);
 
-  cube.lookAt({ x: 0, y: -90 }, 1.5);
+  let started = now;
+  cube.spin(6, 0, DRIFT);
+  while (cube.step(now)) now += 16;
+  assert.ok(now - started > 9000 && now - started < 11000, `the fastest drift settles in about ten seconds, not ${now - started}ms`);
+  cube.nudge(100, 0);
+  assert.ok(cube.coasting, 'a passing pointer sets a still cube drifting');
+  cube.spin(0, 300);
+  cube.step(now);
+  cube.nudge(-100, 0);
+  cube.step(now + 100);
+  const [, moved] = rotate(cube.shown.turn, [0, 0, 1]);
+  cube.paused = true;
+  assert.equal(cube.step(now + 200), false, 'a paused cube asks for no more frames');
+  assert.equal(rotate(cube.shown.turn, [0, 0, 1])[1], moved, 'and stays where it was');
+  cube.paused = false;
+  now += 300;
+
+  cube.lookAt({ x: 0, y: -90 });
+  cube.approach(1, 0.5);
   while (cube.step(now)) now += 16;
   near(rotate(cube.shown.turn, [1, 0, 0]), [0, 0, 1], 'a view is reached exactly');
-  assert.equal(cube.shown.zoom, 1.5);
+  assert.deepEqual([cube.shown.near, cube.shown.push], [1, 0.5]);
   assert.equal(cube.step(now + 16), false, 'a cube at rest asks for no more frames');
+
+  // However far it has been wound, it goes to a view the short way: 110 degrees here, not 250.
+  const wound = createOrientation({ view: { x: 0, y: 700 } });
+  wound.lookAt({ x: 0, y: -130 });
+  let [travelled, previous] = [0, wound.shown.turn];
+  for (let time = 0, more = true; more; time += 16) {
+    more = wound.step(time);
+    const dot = previous.reduce((sum, value, i) => sum + value * wound.shown.turn[i], 0);
+    travelled += (2 * Math.acos(Math.min(1, Math.abs(dot))) * 180) / Math.PI;
+    previous = wound.shown.turn;
+  }
+  assert.ok(Math.abs(travelled - 110) < 0.5, `the short way is 110 degrees, not ${travelled}`);
 
   // Tilted: levelling removes the roll and keeps the same face in front.
   const rolled = createOrientation({ view: { x: -20, y: 30 } });
   const tilted = turn([0, 0, 1], 140);
-  const q = levelled([...slerp(tilted, tilted, 0)]);
-  near(rotate(q, [0, -1, 0]), [0, -1, 0], 'levelling puts the top back on top');
+  near(rotate(levelled(tilted), [0, -1, 0]), [0, -1, 0], 'levelling puts the top back on top');
+  for (const view of [{ x: -22, y: 34 }, { x: 60, y: -120 }, { x: -90, y: 40 }]) {
+    near(Object.values(toView(fromView(view))), Object.values(view), 'a view survives there and back');
+  }
   near(levelled(fromView({ x: -20, y: 30 })), rolled.shown.turn, 'a level view is left alone');
   near(levelled(fromView({ x: 90, y: 0 })), fromView({ x: 90, y: 0 }), 'a cap seen square on has no roll to remove');
 }
@@ -91,7 +123,7 @@ function checkFaces() {
     for (const [index, facet] of facets.entries()) {
       const place = places[index];
       const q = fromView(facet.view);
-      assert.equal(nearestFace(places, q), facet.face, `${facet.name} is in front of its own view at ${count}`);
+      assert.equal(frontFace(q, facets), facet.face, `${facet.name} is in front of its own view at ${count}`);
       const facing = places.filter((each) => isFacing(faceMatrix(each, { turn: q, scale: 1, cube }, canvas)));
       assert.ok(facing.includes(place), `${facet.name} faces a viewer looking at it`);
 
@@ -100,10 +132,10 @@ function checkFaces() {
         assert.ok(Math.abs(place.size - Number(size.match(/\* ([\d.]+)/)[1])) < 1e-3, 'caps are as wide as facets.js says');
         const corners = [...cap.matchAll(/([\d.]+)% ([\d.]+)%/g)].map(([, x, y]) => [x / 100 - 0.5, y / 100 - 0.5]);
         near(place.outline.flat(), corners.flat(), 'caps are cut as facets.js says', 1e-3);
+        // A face in use is drawn at full size, so a cap may not hold more than a side does.
+        const inside = place.size - 2 * Number(capPadding(count).match(/\* ([\d.]+)/)[1]);
+        assert.ok(inside <= 1.0002 && inside > 0.98, `a cap holds one cube's width at ${count} faces, not ${inside}`);
       }
-    }
-    for (const view of [{ x: -22, y: 34 }, { x: 140, y: 250 }]) {
-      assert.equal(nearestFace(places, fromView(view)), frontFace(view, facets), 'both ways of finding the front agree');
     }
     // Neighbouring sides share an edge: no gap for the background to show through.
     const sides = facets.map((facet, i) => ({ facet, place: places[i] })).filter(({ facet }) => !facet.cap).sort((a, b) => a.facet.ring - b.facet.ring);
@@ -112,6 +144,13 @@ function checkFaces() {
   }
 
   // Pushed back by its own depth, a face lies in the screen: one CSS pixel is one pixel.
+  for (const count of [6, 7, 10]) {
+    const facets = buildFacets(count);
+    for (const [index, place] of placeFaces(facets).entries()) {
+      const flat = faceMatrix(place, { turn: fromView(facets[index].view), push: 500 * facetDepth(facets[index], count), cube: 500 }, canvas);
+      near([flat[0], flat[5], flat[3], flat[7], flat[15]], [(1000 * place.size) / 1200, (-1000 * place.size) / 900, 0, 0, 1], 'any face in use is drawn 1:1');
+    }
+  }
   const [front] = placeFaces(buildFacets(6));
   const m = faceMatrix(front, { turn: fromView({ x: 0, y: 0 }), scale: 1, push: 250, cube: 500 }, canvas);
   near([m[0], m[5], m[12], m[13], m[15]], [1000 / 1200, -1000 / 900, 0, 0, 1], 'a focused face is drawn 1:1');
@@ -123,7 +162,7 @@ function checkFaces() {
 async function checkCells() {
   const theme = Object.fromEntries(['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']
     .flatMap((name, i) => [[name, `#0000${10 + i}`], [`bright${name[0].toUpperCase()}${name.slice(1)}`, `#0000${20 + i}`]]));
-  Object.assign(theme, { foreground: '#ffeedd', surface: '#010203' });
+  Object.assign(theme, { foreground: '#ffeedd', background: '#01020300' });
   const colours = palette(theme);
   assert.equal(colours.length, 256);
   assert.equal(colours[196], pack(0xff0000));

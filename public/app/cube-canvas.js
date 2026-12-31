@@ -72,15 +72,42 @@ void main() {
   colour = (flags & ${SOLID}u) != 0u ? ink : (flags & ${COLOUR}u) != 0u ? glyph * tint.a : ink * glyph.a;
 }`;
 
+/** The size of one character, and of the cell it sits in, in device pixels. */
+function measureFont(brush, font) {
+  const ratio = devicePixelRatio;
+  brush.font = `${font.size}px ${font.family}`;
+  const box = brush.measureText('W');
+  // The same arithmetic as xterm's WebGL renderer, so that a face swapped for a real xterm
+  // keeps every character where it was.
+  const charHeight = Math.ceil((box.fontBoundingBoxAscent + box.fontBoundingBoxDescent) * ratio);
+  return {
+    ratio,
+    width: Math.floor(box.width * ratio),
+    height: Math.floor(charHeight * font.lineHeight),
+    advance: box.width * ratio,
+    charHeight,
+    ascent: box.fontBoundingBoxAscent * ratio,
+  };
+}
+
+/** A cell in CSS pixels, for working out how many fit. */
+export function cellSize(font) {
+  const { width, height, ratio } = measureFont(new OffscreenCanvas(1, 1).getContext('2d'), font);
+  return { width: width / ratio, height: height / ratio };
+}
+
 /**
+ * Null where there is no WebGL2, which is the caller's to deal with.
+ *
  * pose(now)      called once per frame: { turn, scale, push, cube, opacity, more }. `cube`
  *                is the width of a side in CSS pixels; `more` asks for another frame
  * shell(facet)   the colour of a face's surround as [r, g, b], 0 to 1
- * onMetrics()    a cell or the canvas changed size, so grids need fitting again
+ * onMetrics()    a cell or the canvas changed size, so grids need fitting again. A frame is
+ *                drawn as soon as it returns
  */
 export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, onMetrics = () => {} }) {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
-  if (!gl) throw new Error('WebGL2 is not available');
+  if (!gl) return null;
 
   let faces = [];
   let frame = 0;
@@ -95,25 +122,10 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
 
   const brush = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
 
-  // The same arithmetic as xterm's WebGL renderer, so that a face swapped for a real xterm
-  // keeps every character where it was.
   function measure() {
-    const ratio = devicePixelRatio;
-    brush.font = `${font.size}px ${font.family}`;
-    const box = brush.measureText('W');
-    const charHeight = Math.ceil((box.fontBoundingBoxAscent + box.fontBoundingBoxDescent) * ratio);
-    const width = Math.floor(box.width * ratio);
-    const height = Math.floor(charHeight * font.lineHeight);
-    metrics = {
-      ratio,
-      width,
-      height,
-      advance: box.width * ratio,
-      charHeight,
-      ascent: box.fontBoundingBoxAscent * ratio,
-      slotWidth: width + 2 * (BLEED + GUARD),
-      slotHeight: height + 2 * (BLEED + GUARD),
-    };
+    metrics = measureFont(brush, font);
+    metrics.slotWidth = metrics.width + 2 * (BLEED + GUARD);
+    metrics.slotHeight = metrics.height + 2 * (BLEED + GUARD);
     brush.canvas.width = 2 * metrics.slotWidth;
     brush.canvas.height = metrics.slotHeight;
   }
@@ -231,7 +243,14 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
       if (!gl.isContextLost()) resetAtlas(atlas.height);
     }
     onMetrics();
-    request();
+    // Setting a canvas's size empties it, and this runs after the frame's own callbacks: to
+    // wait for the next one would be to show nothing until then.
+    redraw();
+  }
+
+  function redraw() {
+    cancelAnimationFrame(frame);
+    if (!gl.isContextLost()) draw(performance.now());
   }
 
   // A window dragged to another screen changes its pixels and not its size.
@@ -414,10 +433,6 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
     frames: 0,
     /** Ask for a frame, after anything pose() or shell() reads has changed. */
     request,
-    /** A cell in CSS pixels, for working out how many fit. */
-    get cell() {
-      return { width: metrics.width / metrics.ratio, height: metrics.height / metrics.ratio };
-    },
     /** Replaces the prism. Every face starts empty. */
     setFacets(facets) {
       faces.forEach(release);
