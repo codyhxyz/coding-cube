@@ -163,7 +163,7 @@ function buildPanel({ tabs, last, placed, done }) {
 
   const remember = el('input', { type: 'checkbox', checked: last?.ask === false });
   const footer = (...actions) => el('footer', {}, el('label', {}, remember, 'Do not ask again'), ...actions);
-  const skip = () => button('startup-quiet', 'Skip', () => done(null));
+  const skip = () => button('quiet', 'Skip', () => done(null));
 
   function question() {
     const own = tabs.some((tab) => tab.own);
@@ -187,7 +187,7 @@ function buildPanel({ tabs, last, placed, done }) {
   function faces() {
     const net = el('div', { className: 'startup-net is-unfolding' });
     const list = el('div', { className: 'startup-tabs' });
-    const open = button('startup-go', 'Open', () => done({ mode: 'existing', faces: placed }, remember.checked));
+    const open = button('solid', 'Open', () => done({ mode: 'existing', faces: placed }, remember.checked));
     open.dataset.default = '';
 
     const draw = () => {
@@ -243,7 +243,7 @@ function buildPanel({ tabs, last, placed, done }) {
       title('Pick a face, then the tab to put on it.'),
       net,
       list,
-      footer(button('startup-quiet', 'Back', () => {
+      footer(button('quiet', 'Back', () => {
         question();
         panel.querySelector('[data-default]').focus();
       }), open),

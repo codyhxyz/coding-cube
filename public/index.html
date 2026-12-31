@@ -4,8 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0b0e12" />
-    <meta name="description" content="Six local shells in one spatial workspace." />
-    <title>Coding Cube — Six shells, one workspace</title>
+    <meta name="description" content="Terminals on the faces of a cube you can turn. Try it in your browser, or attach a computer you own." />
+    <title>Coding Cube: every terminal has a place</title>
+    <link rel="preload" href="/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/vendor/xterm.css" />
     <link rel="stylesheet" href="/styles.css" />
     <link rel="icon" href="/icons/icon.svg?v=2" type="image/svg+xml" />
@@ -15,154 +16,49 @@
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://codingcube.codyh.xyz/" />
     <meta property="og:title" content="Coding Cube" />
-    <meta property="og:description" content="Six shells in your browser. Run Node.js and npm in one spatial workspace, with nothing to install." />
-    <meta property="og:image" content="https://codingcube.codyh.xyz/og.png" />
+    <meta property="og:description" content="Terminals on the faces of a cube you can turn. Try it in your browser, with nothing to install." />
+    <meta property="og:image" content="https://codingcube.codyh.xyz/og.png?v=2" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The Coding Cube: six terminal faces on a rotatable cube" />
+    <meta property="og:image:alt" content="A cube with a terminal on each face" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Coding Cube" />
-    <meta name="twitter:description" content="Six shells in your browser. Run Node.js and npm in one spatial workspace, with nothing to install." />
-    <meta name="twitter:image" content="https://codingcube.codyh.xyz/og.png" />
+    <meta name="twitter:description" content="Terminals on the faces of a cube you can turn. Try it in your browser, with nothing to install." />
+    <meta name="twitter:image" content="https://codingcube.codyh.xyz/og.png?v=2" />
   </head>
   <body>
     <canvas class="shader-field" id="shader-field" aria-hidden="true"></canvas>
-    <div class="swipe-ready" id="swipe-ready" aria-hidden="true"><span id="swipe-hint" hidden>Swipe to change faces</span></div>
-
-    <header class="masthead">
-      <a class="brand" href="/" aria-label="Coding Cube home">
-        <strong>Coding <span>Cube</span></strong>
-      </a>
-      <button class="connect-chip" id="connect-status" type="button" popovertarget="connect-panel">
-        <i></i><span id="connect-status-label">Connecting…</span>
-      </button>
-      <section class="connect-panel" id="connect-panel" popover aria-label="Connect to your computer">
-        <header>
-          <strong>Computers</strong>
-          <button type="button" popovertarget="connect-panel" popovertargetaction="hide" aria-label="Close">Done</button>
-        </header>
-
-        <ul class="host-list" id="host-list"></ul>
-        <p class="host-policy" id="host-policy" hidden></p>
-
-        <div class="connect-actions connect-actions--top">
-          <button type="button" id="host-add">Add a computer</button>
-          <a id="desktop-shells" href="http://127.0.0.1:8064/">Open locally</a>
-        </div>
-
-        <form class="connect-remote" id="connect-form" hidden>
-          <label for="connect-host">Address
-            <input id="connect-host" name="host" placeholder="mymac.tailnet.ts.net or 1.2.3.4:8064" inputmode="url"
-              autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" />
-          </label>
-          <label for="connect-token">Pairing code <span>optional</span>
-            <input id="connect-token" name="token" placeholder="printed by the installer"
-              autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" />
-          </label>
-          <div class="connect-actions">
-            <button type="submit">Connect</button>
-            <button type="button" id="connect-paste">Paste link</button>
-          </div>
-          <output id="connect-message" aria-live="polite"></output>
-          <a id="host-direct" href="#" hidden>Open directly on that computer's address</a>
-        </form>
-
-        <div class="connect-local">
-          <strong>Add the computer you're on</strong>
-          <div class="install-line">
-            <code id="install-command">curl -fsSL https://codingcube.codyh.xyz/install.sh | sh</code>
-            <button type="button" id="install-copy">Copy</button>
-          </div>
-          <p class="install-note" id="install-status">Starts your shells and opens them, already paired.</p>
-        </div>
-
-        <figure class="connect-qr" id="host-qr" hidden>
-          <figcaption>Scan to open on a phone</figcaption>
-          <div id="host-qr-image"></div>
-          <code id="host-qr-direct"></code>
-        </figure>
-      </section>
-      <button class="settings-button" type="button" popovertarget="settings-panel">Settings</button>
-      <section class="settings-panel" id="settings-panel" popover aria-label="Workspace settings">
-        <header>
-          <strong>Workspace</strong>
-          <button type="button" popovertarget="settings-panel" popovertargetaction="hide" aria-label="Close settings">Done</button>
-        </header>
-        <label class="setting setting--range" for="face-count">
-          <span>Faces <output id="face-count-value" for="face-count">6</output></span>
-          <input id="face-count" type="range" min="6" max="10" step="1" value="6" aria-label="Number of faces" />
-        </label>
-        <label class="setting setting--range" for="face-opacity">
-          <span>Face opacity <output id="face-opacity-value" for="face-opacity">100%</output></span>
-          <input id="face-opacity" type="range" min="0.2" max="1" step="0.05" value="1" />
-        </label>
-        <label class="setting setting--range" for="momentum-duration">
-          <span>Momentum <output id="momentum-duration-value" for="momentum-duration">10 sec</output></span>
-          <input id="momentum-duration" type="range" min="1" max="100" step="1" value="24" aria-label="Momentum duration" />
-        </label>
-        <label class="setting setting--toggle" for="zero-gravity">
-          <span><strong>Zero gravity</strong><small>Allow pointer and drag momentum.</small></span>
-          <input id="zero-gravity" type="checkbox" checked />
-        </label>
-        <div class="setting setting--toggle" id="startup-setting" hidden>
-          <span><strong>Herdr tabs</strong><small>Choose what opens on each face.</small></span>
-          <button type="button" id="startup-choose">Choose</button>
-        </div>
-        <div class="air-swipe-settings" id="air-swipe-settings" hidden>
-          <label class="setting setting--toggle" for="air-swipe">
-            <span>
-              <strong>Air swipe</strong>
-              <small>Raise an open hand, then swipe to move between faces. Downloads about 580 MB once; the camera never leaves this tab. <output id="air-swipe-status" aria-live="polite">Off</output></small>
-            </span>
-            <input id="air-swipe" type="checkbox" />
-          </label>
-          <label class="setting setting--toggle" for="air-swipe-camera">
-            <span><strong>Camera</strong><small>Select the webcam used for air swipe.</small></span>
-            <select id="air-swipe-camera" aria-label="Air swipe camera"><option value="">Default camera</option></select>
-          </label>
-          <figure class="swipe-preview" aria-hidden="true">
-            <video id="air-swipe-video" autoplay muted playsinline></video>
-            <figcaption>Mirrored preview · processed locally</figcaption>
-          </figure>
-        </div>
-      </section>
-    </header>
-
-    <aside class="dock" aria-label="Terminal faces">
-      <nav id="port-list" aria-label="Focus a terminal face"></nav>
-    </aside>
 
     <main class="viewport" id="viewport" aria-label="Rotatable terminal cube">
-      <!-- Two audiences, one line: someone whose computer went away, and someone who has
-           never had one here. The words are set in main.js because only it knows which. -->
-      <p class="status-banner" id="status-banner" aria-live="polite" hidden>
-        <span id="status-banner-text">No computer attached.</span>
-        <button type="button" id="status-banner-action" popovertarget="connect-panel">Attach</button>
-      </p>
-      <p class="status-banner status-banner--lost" id="lost-banner" aria-live="assertive" hidden>
-        <strong>Connection lost.</strong>
-        <span>Retrying…</span>
-        <button type="button" id="retry-now">Retry now</button>
-        <button type="button" popovertarget="connect-panel">Change computer</button>
-      </p>
-      <!-- One honest progress surface shared by all six faces. It sits over the cube
-           rather than in front of it: the cube stays visible and stays usable. -->
-      <div class="wake" id="wake" hidden>
-        <p class="wake-head"><i data-tone></i><strong id="wake-label">Waking</strong></p>
-        <p class="wake-detail" id="wake-detail">Starting your workspace…</p>
-        <p class="wake-note" id="wake-note" hidden></p>
-        <p class="wake-elapsed" id="wake-elapsed" hidden></p>
-        <button type="button" id="wake-action" hidden>Cancel</button>
-      </div>
-      <!-- Lifecycle changes are announced here, once each, so a screen reader hears
-           "Waking" and "Ready" without the elapsed counter talking over typing. -->
-      <p class="sr-only" id="workspace-live" role="status" aria-live="polite"></p>
       <p class="sr-only" id="cube-instructions">Drag to rotate, pinch or use the mouse wheel to zoom, and select a face to focus it. Tap away from the cube, or press Shift+Escape, to release it.</p>
       <!-- The panels are built by main.js: how many there are is a setting, so the
            prism cannot be spelled out here. Six is what a user who never touches it
            gets, and terminal-N ids are what TerminalFleet.start() looks for. -->
       <section class="rig" id="rig" aria-describedby="cube-instructions"></section>
     </main>
+
+    <header class="topbar">
+      <a class="brand" href="/">Coding Cube</a>
+      <!-- The only place that says what this page is plugged into. Nothing about a
+           connection is ever drawn over the cube. -->
+      <button class="status" id="connect-status" type="button" popovertarget="connect-panel">
+        <i></i><span id="connect-status-label">Attach a computer</span><small id="connect-status-note"></small>
+      </button>
+      <button class="quiet" type="button" popovertarget="settings-panel">Settings</button>
+    </header>
+
+    <!-- For somebody who has never been here. main.js shows it in the demo only. -->
+    <section class="intro" id="intro">
+      <h1>Every terminal has a place</h1>
+      <p class="on-fine">These run in your browser. Click a face to type. Drag to turn the cube.</p>
+      <p class="on-coarse">These run in your browser. Tap a face to type. Drag to turn the cube.</p>
+    </section>
+
+    <aside class="dock" aria-label="Terminal faces">
+      <nav id="port-list" aria-label="Focus a terminal face"></nav>
+    </aside>
+
+    <div class="swipe-ready" id="swipe-ready" aria-hidden="true"><span id="swipe-hint" hidden>Swipe to change faces</span></div>
 
     <nav class="key-row" id="key-row" aria-label="Terminal keys" hidden>
       <button type="button" data-key="escape">esc</button>
@@ -177,12 +73,96 @@
       <button type="button" data-key="release" aria-label="Release terminal">✕</button>
     </nav>
 
-    <footer class="controls" aria-hidden="true">
-      <span>Drag <b>orbit</b></span>
-      <span>Scroll <b>depth</b></span>
-      <span>Click <b>focus</b></span>
-      <span>⇧Esc <b>release</b></span>
-    </footer>
+    <section class="sheet" id="connect-panel" popover aria-labelledby="connect-title">
+      <header>
+        <h2 id="connect-title">Computers</h2>
+        <button class="quiet" type="button" popovertarget="connect-panel" popovertargetaction="hide">Close</button>
+      </header>
+      <output class="message" id="connect-message" aria-live="polite"></output>
+      <a class="direct" id="host-direct" href="#" hidden>Open it at its own address</a>
+
+      <ul class="host-list" id="host-list"></ul>
+      <p class="fine" id="host-policy" hidden></p>
+
+      <section class="install">
+        <h3>Attach the computer you're on</h3>
+        <p>Paste this into its terminal. It starts your shells and opens the cube, already paired.</p>
+        <div class="install-line">
+          <code id="install-command">curl -fsSL https://codingcube.codyh.xyz/install.sh | sh</code>
+          <button class="solid" type="button" id="install-copy">Copy</button>
+        </div>
+        <a id="desktop-shells" href="http://127.0.0.1:8064/">Already running? Open it</a>
+      </section>
+
+      <details id="host-add">
+        <summary>Attach a different computer</summary>
+        <form id="connect-form">
+          <label for="connect-host">Address or pairing link
+            <input id="connect-host" name="host" placeholder="mymac.tailnet.ts.net" inputmode="url"
+              autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" />
+          </label>
+          <label for="connect-token">Pairing code, if it asked for one
+            <input id="connect-token" name="token"
+              autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" />
+          </label>
+          <div class="actions">
+            <button class="solid" type="submit">Connect</button>
+            <button class="outline" type="button" id="connect-paste">Paste pairing link</button>
+          </div>
+        </form>
+      </details>
+
+      <figure class="qr" id="host-qr" hidden>
+        <figcaption>Scan to open this cube on a phone</figcaption>
+        <div id="host-qr-image"></div>
+        <code id="host-qr-direct"></code>
+      </figure>
+    </section>
+
+    <section class="sheet" id="settings-panel" popover aria-labelledby="settings-title">
+      <header>
+        <h2 id="settings-title">Settings</h2>
+        <button class="quiet" type="button" popovertarget="settings-panel" popovertargetaction="hide">Close</button>
+      </header>
+      <label class="range" for="face-count">
+        <span>Faces</span><output id="face-count-value" for="face-count">6</output>
+        <input id="face-count" type="range" min="6" max="10" step="1" value="6" />
+      </label>
+      <label class="range" for="face-opacity">
+        <span>Opacity</span><output id="face-opacity-value" for="face-opacity">100%</output>
+        <input id="face-opacity" type="range" min="0.2" max="1" step="0.05" value="1" />
+      </label>
+      <label class="toggle" for="zero-gravity">
+        <span>Drift<small>The cube keeps turning after you let go.</small></span>
+        <input id="zero-gravity" type="checkbox" checked />
+      </label>
+      <div class="toggle" id="startup-setting" hidden>
+        <span>Herdr tabs<small>Choose what opens on each face.</small></span>
+        <button class="outline" type="button" id="startup-choose">Choose</button>
+      </div>
+      <div class="air-swipe-settings" id="air-swipe-settings" hidden>
+        <label class="toggle" for="air-swipe">
+          <span>Air swipe<small>Raise an open hand and swipe to change faces. Downloads about 580 MB once. The camera picture never leaves this tab.</small>
+            <output id="air-swipe-status" aria-live="polite">Off</output></span>
+          <input id="air-swipe" type="checkbox" />
+        </label>
+        <label class="toggle" for="air-swipe-camera">
+          <span>Camera</span>
+          <select id="air-swipe-camera"><option value="">Default camera</option></select>
+        </label>
+        <video id="air-swipe-video" autoplay muted playsinline aria-hidden="true"></video>
+      </div>
+      <dl class="controls on-fine">
+        <div><dt>Turn</dt><dd>Drag</dd></div>
+        <div><dt>Zoom</dt><dd>Scroll</dd></div>
+        <div><dt>Use a face</dt><dd>Click it</dd></div>
+        <div><dt>Leave a face</dt><dd>Shift Esc, or click outside</dd></div>
+      </dl>
+    </section>
+
+    <!-- Lifecycle changes are announced here, once each, so a screen reader hears
+         "Waking" and "Ready" without the elapsed counter talking over typing. -->
+    <p class="sr-only" id="workspace-live" role="status" aria-live="polite"></p>
 
     <script type="module" src="/app/main.js"></script>
   </body>

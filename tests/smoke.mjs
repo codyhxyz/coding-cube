@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -598,10 +598,10 @@ try {
   assert.equal(home.status, 200, 'index should be served');
   const homeSource = await home.text();
   assert.match(homeSource, /Coding Cube/, 'index should contain the app shell');
-  assert.match(homeSource, /momentum-duration/, 'settings should expose the momentum slider');
   assert.match(homeSource, /zero-gravity/, 'settings should expose the zero-gravity toggle');
   assert.match(homeSource, /id="air-swipe" type="checkbox"/, 'settings should expose the opt-in air swipe');
-  assert.match(homeSource, /No computer attached/, "an unattached cube should say so plainly");
+  assert.match(homeSource, /Attach a computer/, 'an unattached cube should offer a computer');
+  assert.doesNotMatch(homeSource, /No computer attached/, 'which is an invitation, not a fault report');
   assert.match(homeSource, /install\.sh \| sh/, "onboarding should be one pasteable line, not a build procedure");
   assert.doesNotMatch(homeSource, /npm install|npm start/, "a visitor has not cloned a repo, so do not tell them to build one");
   assert.match(homeSource, /id="connect-panel" popover/, 'the connect flow should be light-dismiss, never a blocking gate');
@@ -615,9 +615,6 @@ try {
   assert.match(homeSource, /id="desktop-shells" href="http:\/\/127\.0\.0\.1:8064\/"/, 'the desktop-shells action should open the local workspace');
   assert.match(homeSource, /viewport-fit=cover/, 'mobile layout should respect device safe areas');
   assert.doesNotMatch(homeSource, /<dialog|companion-gate/, 'a missing host must not block the cube with a menu');
-  assert.match(homeSource, /id="wake"[^>]*hidden/, 'wake progress belongs inside the cube, and starts out of the way');
-  assert.match(homeSource, /id="wake-elapsed"/, 'a wait with no elapsed time is the endless spinner the plan forbids');
-  assert.match(homeSource, /id="wake-action"/, 'a state with no recovery action is a dead end');
   assert.match(homeSource, /id="workspace-live"[^>]*aria-live="polite"/, 'lifecycle changes must be announced without interrupting terminal input');
   assert.match(homeSource, /id="host-policy"/, 'when a workspace sleeps should be stated, not discovered');
   assert.doesNotMatch(homeSource, /HerdR, Pi, terminals/, 'the connection UI should not explain internal architecture');
@@ -638,9 +635,9 @@ try {
   assert.match(styles, /\.swipe-ready \{[^}]*pointer-events: none/s, 'the ready glow must never take a click meant for the cube');
   assert.match(styles, /\.air-swipe-settings\[hidden\] \{ display: none; \}/, 'an unsupported browser must not see the air swipe setting');
   assert.match(styles, /@media \(hover: hover\)/, 'hover states must not stick after a tap');
-  assert.match(styles, /\.wake \{[^}]*pointer-events: none/s, 'the progress surface must not swallow taps meant for the cube behind it');
-  assert.match(styles, /\.wake \{[^}]*width: min\(280px, calc\(100% - 32px\)\)/s, 'wake progress has to stay usable at 320px');
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[^@]*animation: none/s, 'a wake should become a state swap when motion is not wanted');
+  assert.match(styles, /url\("\/fonts\/rubik\.woff2"\)/, 'the typeface should be served from here, not from a third party');
+  assert.equal((await fetch(`${httpBase}/fonts/rubik.woff2`)).status, 200, 'the typeface should be served');
   assert.match(styles, /\.host-list i\[data-tone="bad"\]/, 'a workspace row should carry its own state dot');
   assert.match(styles, /\.host-list small b \{/, 'state is named in words, never encoded by the dot alone');
 
@@ -694,6 +691,13 @@ try {
   assert.doesNotMatch(mainSource, /setInterval/, 'HerdR state should not be polled');
   assert.match(mainSource, /lifecycle\.update\(\{ faces: open \}\)/, 'how many faces are live is the difference between waking and ready');
   assert.match(mainSource, /setDetailInterest\(event\.newState === 'open'/, 'workspace details are refreshed when asked for, never in the background');
+  // CLAUDE.md rules 1 and 4: a failure is an operator's, and it belongs in Computers. The page
+  // keeps one status line, in the top bar, and has nothing to draw over the cube with.
+  const viewportMarkup = homeSource.match(/<main[\s\S]*?<\/main>/)[0];
+  assert.doesNotMatch(viewportMarkup, /<button|aria-live|status|banner/, 'nothing about a connection may sit over the cube');
+  assert.match(mainSource, /life\.label, life\.elapsed/, 'a wait with no elapsed time is the endless spinner the plan forbids');
+  assert.match(mainSource, /action: life\.action/, 'a state with no recovery action is a dead end');
+  assert.match(mainSource, /if \(!host\.lastConnected && !host\.token\) return \{ invite: true \}/, 'somebody who never attached a computer is invited to, not told one is missing');
   assert.match(mainSource, /if \(stateChanged\) \{/, 'only a state change reaches the live region');
   // The other half: a workspace with no state has to clear it. Skipping the write instead
   // left a screen reader holding "Sleeping. Never started." on a page that had just
@@ -774,6 +778,13 @@ try {
   face10.close();
   await waitUntil(() => runtime.terminalGrid.sessions.size === 0);
   assert.equal(runtime.terminalGrid.sessions.size, 0, 'closing the last browser client should detach its proxy');
+  // node-pty 1.1.0 left one /dev/ptmx open per spawn on macOS, and macOS allows 511 of them
+  // across every process, so a gateway that ran for weeks could take the whole machine's
+  // terminals with it. The runtime is in this process, so its handles are this process's.
+  if (process.platform === 'darwin') {
+    await waitUntil(() => openPtyHandles() === 0);
+    assert.equal(openPtyHandles(), 0, 'a closed terminal must not leave its pty handle open');
+  }
   console.log('smoke ok');
 } finally {
   await runtime.stop();
@@ -1959,6 +1970,11 @@ function openPty(wsBase, face, slot, query = '') {
       });
     });
   });
+}
+
+function openPtyHandles() {
+  const files = execFileSync('/usr/sbin/lsof', ['-nP', '-p', String(process.pid)], { encoding: 'utf8' });
+  return files.split('\n').filter((line) => line.includes('/dev/ptmx')).length;
 }
 
 function sizeFrame(cols, rows) {
