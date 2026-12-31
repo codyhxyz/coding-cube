@@ -1,7 +1,8 @@
 import os from 'node:os';
 import pty from 'node-pty';
-import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isMissingCubeWorkspace, MAX_FACE_COUNT, readHerdrState } from './herdr-state.js';
-import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerWindow } from './herdr-window.js';
+import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isMissingCubeWorkspace, listHerdrTabs, locateTab, MAX_FACE_COUNT, readHerdrSnapshot, readHerdrState } from './herdr-state.js';
+import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow } from './herdr-window.js';
+import { PLAIN_SHELL } from '../../public/app/herdr.js';
 import { chooseShell, repairDarwinPtyHelper, resolveExecutable } from './shell.js';
 
 const FACE_MIN = 0;
@@ -30,6 +31,11 @@ export class TerminalGrid {
     this.faceCount = clampFaceCount(faceCount).faces;
     if (herdr && !this.herdr) throw new Error(`executable not found: ${herdr}`);
     this.sessions = new Map();
+  }
+
+  // What the startup window offers, or null when the faces here are ordinary shells.
+  async openTabs() {
+    return this.herdr ? listHerdrTabs(await readHerdrSnapshot(this.herdr), this.workspace) : null;
   }
 
   // Makes sure every face has a home tab to open on. The Face N tabs are only where each
@@ -80,24 +86,41 @@ export class TerminalGrid {
     this.preparedAt = Date.now();
   }
 
-  async attach(faceValue, slotValue, ws) {
+  // The keys that take a new window to its tab: the one it was asked for, or else the
+  // face's own Face N tab, which this makes if it has to. Only that second case ever
+  // creates anything, so a cube opened on existing tabs leaves Herdr as it found it.
+  //
+  // Null when there is no such tab. The window still opens — it is a whole Herdr window,
+  // and the person can go anywhere from it.
+  async #aim(face, tab) {
+    if (!this.herdr || tab === PLAIN_SHELL) return null;
+    try {
+      if (!tab) {
+        await this.prepare(face + 1);
+        return steerKeys(face);
+      }
+      const target = locateTab(await readHerdrSnapshot(this.herdr), tab);
+      if (!target) throw new Error(`tab ${tab} is closed`);
+      return steerToPane(target);
+    } catch (error) {
+      console.error(`face ${face + 1} opens without its tab: ${error.message}`);
+      return null;
+    }
+  }
+
+  async attach(faceValue, slotValue, ws, tab = null) {
     const face = normalizeInteger(faceValue, FACE_MIN, FACE_MAX);
     const slot = normalizeInteger(slotValue, SLOT_MIN, SLOT_MAX);
-    // A window with no home tab still opens — it is a whole Herdr window, and the person
-    // can go anywhere from it. It just does not aim itself at a tab that is not there.
-    let home = Boolean(this.herdr);
-    try {
-      await this.prepare(face + 1);
-    } catch (error) {
-      if (!this.herdr) throw error;
-      home = false;
-      console.error(`face ${face + 1} opens without a home tab: ${error.message}`);
-    }
-    // prepare() can take seconds, and a browser that gave up meanwhile has already fired
+    // Whatever the browser sends while its window is being found waits in the socket: its
+    // first frame is the terminal's size, and nothing is listening for it yet.
+    ws.pause();
+    const keys = await this.#aim(face, tab);
+    ws.resume();
+    // Aiming can take seconds, and a browser that gave up meanwhile has already fired
     // 'close'. Joining now registers a listener that will never run: the PTY leaks, and in
     // AgentCore the phantom client keeps /ping reporting a human at the keyboard.
     if (ws.readyState !== ws.OPEN) return null;
-    const session = this.#getSession(face, slot, home);
+    const session = this.#getSession(face, slot, tab, keys);
     if (session.history) send(ws, session.history);
     session.clients.add(ws);
 
@@ -160,11 +183,14 @@ export class TerminalGrid {
     }
   }
 
-  #getSession(face, slot, home = false) {
-    const id = `${face}.${slot}`;
+  // The tab is part of which session this is: two browsers that put different tabs on the
+  // same face are looking at two windows, and must not end up typing into one.
+  #getSession(face, slot, tab, keys) {
+    const id = tab ? `${face}.${slot}.${tab}` : `${face}.${slot}`;
     const existing = this.sessions.get(id);
     if (existing) return existing;
 
+    const herdr = tab === PLAIN_SHELL ? null : this.herdr;
     const env = {
       ...(this.herdr ? herdrWindowEnv(process.env) : process.env),
       TERM: 'xterm-256color',
@@ -177,8 +203,8 @@ export class TerminalGrid {
     // A whole Herdr client, not `terminal attach` to one pane: the face is a window with
     // the session's sidebar, tabs and splits in it, and every window keeps its own place.
     const term = pty.spawn(
-      this.herdr || this.shell,
-      this.herdr ? HERDR_WINDOW_ARGS : [],
+      herdr || this.shell,
+      herdr ? HERDR_WINDOW_ARGS : [],
       { name: 'xterm-256color', cols: 90, rows: 28, cwd: this.cwd, env },
     );
 
@@ -198,8 +224,9 @@ export class TerminalGrid {
       }
     });
 
-    if (home) {
+    if (keys) {
       session.steer = steerWindow(face, {
+        keys,
         onData: (listener) => {
           const subscription = term.onData(listener);
           return () => subscription.dispose();

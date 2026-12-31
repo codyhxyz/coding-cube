@@ -63,9 +63,12 @@ import {
   MIN_FACE_COUNT,
   selectCubeFaces,
   sessionPaneIds,
+  listHerdrTabs,
+  locateTab,
   watchHerdrState,
 } from '../src/server/herdr-state.js';
-import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys } from '../src/server/herdr-window.js';
+import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow } from '../src/server/herdr-window.js';
+import { arrange, place, startMode } from '../public/app/startup.js';
 import { browserOriginAllowed } from '../src/server/origin.js';
 import { createBusyTracker } from '../src/server/busy.js';
 import { createRuntime } from '../src/server/runtime.js';
@@ -500,6 +503,8 @@ assert.deepEqual(
   'herdr refuses to start inside a herdr pane, so a window must not inherit one',
 );
 
+await checkSteering();
+checkStartup();
 checkSwipeGate();
 checkSwipeNeighbours();
 
@@ -670,6 +675,7 @@ try {
   // Each face is a whole Herdr window with its own sidebar and tab bar, so nothing over
   // the cube restates which tab it is on — it could only ever be the one it opened on.
   assert.doesNotMatch(mainSource, /api\/herdr/, 'a face shows its own window; the page does not narrate Herdr state over it');
+  assert.match(mainSource, /await startup\.decide\(activeHost\(\)\);\s*if \(attempt !== connectAttempt\) return;\s*fleet\.attach\(\);/, 'no face opens in Herdr before somebody has said what to open');
   assert.match(mainSource, /space\.bind\(\);\s*connectHost\(\);/, 'every device should try to reach a host');
   assert.doesNotMatch(mainSource, /pointer: fine/, 'phones must not be excluded from pairing');
   assert.match(mainSource, /await fleet\.transport\.probe\(\)/, 'main should delegate reachability to the selected transport');
@@ -1038,6 +1044,10 @@ async function checkFaceCount() {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'coding-cube-faces-'));
   try {
     const herdr = await writeFakeHerdr(directory);
+    const idle = createRuntime({ host: '127.0.0.1', port: 0, herdr: herdr.executable });
+    await idle.start();
+    await idle.stop();
+    assert.deepEqual(await herdr.creations(), [], 'running the gateway must not add tabs to Herdr; only opening a face may');
     const six = await ensureCubeWorkspace(herdr.executable, 'Coding Cube', directory);
     assert.equal(six.length, 6, 'the default is still six tabs and six faces');
 
@@ -1119,6 +1129,97 @@ async function checkFaceCount() {
     /'tab',\s*'close'/,
     'nothing in the workspace layer may close a tab: the count is what is rendered, not what exists',
   );
+}
+
+// A key typed before Herdr is listening is lost, and the ones after it land in whatever
+// pane the window opened on, which can be a working agent. So every key waits for the
+// answer to the one before, and silence means nothing more is typed.
+async function checkSteering() {
+  const steer = (keys) => {
+    const typed = [];
+    let say;
+    const control = steerWindow(0, {
+      onData: (listener) => {
+        say = listener;
+        return () => { say = () => {}; };
+      },
+      write: (key) => typed.push(key),
+      keys,
+    });
+    return { typed, control, say: (text) => say(text) };
+  };
+  const keys = steerToPane({ paneId: 'w1:p1', above: 2 });
+  assert.deepEqual(keys, ['\x02', 'g', '/', 'w1:p1', '\x1b[B', '\x1b[B', '\r'], 'an exact tab is found by pane id, past the rows that only share its prefix');
+
+  const window = steer(keys);
+  window.say('\x1b[?1049h');
+  await sleep(400);
+  assert.deepEqual(window.typed, [], 'the alternate screen opens before the client is connected, so it is not an invitation to type');
+  window.say('\x1b[?2026h machines');
+  await waitUntil(() => window.typed.length === 1);
+  assert.deepEqual(window.typed, ['\x02'], 'the first drawn frame is');
+  assert.equal(window.control.typing, true, 'viewers wait while it types');
+  window.say('\x1b[?2026h spaces');
+  await sleep(120);
+  assert.deepEqual(window.typed, ['\x02'], 'nothing follows a prefix that was not taken');
+  window.say('\x1b[<1u\x1b[>31u');
+  window.say('\x1b[<1u\x1b[>7u');
+  await waitUntil(() => window.typed.length === 2);
+  assert.deepEqual(window.typed, ['\x02', '\x02'], 'a prefix Herdr dropped again is typed again, not followed by a key that would reach the pane');
+  window.say('\x1b[<1u\x1b[>31u');
+  await waitUntil(() => window.typed.length === 3);
+  assert.equal(window.typed[2], 'g', 'Go to follows a prefix that held');
+  window.say('\x1b[?2026h\x1b[2;4H─ G');
+  await sleep(120);
+  assert.equal(window.typed.length, 3, 'half a title is not an open picker');
+  window.say('o\x1b[2;8Hto ─');
+  assert.equal(window.typed[3], '/', 'the search starts once the picker has the keyboard, however its title was cut up');
+  window.control.stop();
+  assert.equal(window.control.typing, false, 'a stopped steer gives the keyboard back');
+}
+
+function checkStartup() {
+  const tab = (id, tabId, workspace, label, number, status) => ({ id, tabId, workspace, label, number, status });
+  const rows = [
+    tab('w1:p1', 'w1:t1', 'w1', '[1] Idle one', 4, 'idle'),
+    tab('w1:p12', 'w1:t2', 'w1', '[2] Busy', 9, 'working'),
+    tab('w2:p1', 'w2:t1', 'w2', '7', 7, null),
+    tab('w2:p2', 'w2:t2', 'w2', 'Stuck', 8, 'blocked'),
+    tab('w2:p3', 'w2:t3', 'w2', 'Newer idle', 9, 'idle'),
+  ];
+  const envelope = {
+    result: {
+      snapshot: {
+        workspaces: [{ workspace_id: 'w1', label: '[1] site', number: 3 }, { workspace_id: 'w2', label: 'Coding Cube', number: 5 }],
+        tabs: rows.map((row) => ({ tab_id: row.tabId, workspace_id: row.workspace, label: row.label, number: row.number, agent_status: row.status ?? 'unknown' })),
+        panes: rows.map((row) => ({ pane_id: row.id, tab_id: row.tabId, workspace_id: row.workspace, cwd: '/code/notes', ...(row.status && { agent: 'claude' }) })),
+        agents: rows.filter((row) => row.status).map((row, index) => ({ pane_id: row.id, state_change_seq: index })),
+        layouts: [],
+      },
+    },
+  };
+  const tabs = listHerdrTabs(envelope);
+  assert.deepEqual(tabs.map(({ name }) => name), ['Stuck', 'Busy', 'Newer idle', 'Idle one', 'notes'], 'whoever needs a person comes first, then whoever changed last, and an unnamed tab is called by its folder');
+  assert.deepEqual(tabs[1], { id: 'w1:t2', name: 'Busy', workspace: 'site', own: false, agent: 'claude', status: 'working', panes: 1 }, 'a tab is described by what tells it apart, and no more');
+  assert.equal(tabs[0].own, true, 'the cube\'s own workspace is marked, so it is not offered as somebody else\'s');
+  assert.deepEqual(locateTab(envelope, 'w1:t2'), { paneId: 'w1:p12', above: 0 }, 'a longer pane id is its own search');
+  envelope.result.snapshot.tabs.reverse();
+  assert.deepEqual(locateTab(envelope, 'w1:t1'), { paneId: 'w1:p1', above: 1 }, 'a tab moved below one sharing its id prefix is a row further down');
+  assert.equal(locateTab(envelope, 'w9:t9'), null, 'a closed tab has no location');
+
+  assert.equal(plainLabel({ label: '[3] Face 3', number: 4 }, 3), 'Face 3', 'the switch hint is a position; the number stops matching it once any tab has closed');
+
+  const faces = [0, 1, 2, 3, 4, 5];
+  const open = ['a', 'b', 'c'].map((id) => ({ id }));
+  assert.deepEqual(arrange(open, faces), { 0: 'a', 3: 'b', 4: 'c', 2: null, 5: null, 1: null }, 'the three faces in view at rest are filled first');
+  assert.deepEqual(arrange(open, faces, { 1: 'a', 0: 'gone', 3: 'shell' }), { 1: 'a', 3: 'shell', 0: 'b', 4: 'c', 2: null, 5: null }, 'a tab stays on the face it had, a chosen plain shell is kept, and a closed tab gives up its place');
+  assert.deepEqual(place({ 0: 'a', 1: 'b' }, 0, 'b'), { 0: 'b', 1: 'a' }, 'a tab is only ever on one face, so two faces trade');
+  assert.deepEqual(place({ 0: 'shell', 1: 'b' }, 1, 'shell'), { 0: 'shell', 1: 'shell' }, 'plain shells are not one shell, so nothing trades');
+
+  assert.equal(startMode('', false), null, 'a person is asked');
+  assert.equal(startMode('', true), 'shell', 'a script is never asked, and never handed somebody\'s live agents');
+  assert.equal(startMode('?start=ask', true), 'ask', 'a script can still ask to see the window');
+  assert.equal(startMode('?start=nonsense', false), null, 'an unknown answer is no answer');
 }
 
 // A herdr that keeps state, so growing, shrinking and growing back are real
@@ -1487,14 +1588,32 @@ async function checkHerdrStateEndpoint() {
 
   try {
     await writeFile(statePath, JSON.stringify({ result: { snapshot } }));
+    // Answers keys the way a real client does, and echoes whatever it was sent up to Enter.
+    const windowPath = path.join(directory, 'window.mjs');
+    await writeFile(windowPath, `
+process.stdin.setRawMode(true);
+process.stdout.write('window:' + (process.env.HERDR_ENV ?? 'clean') + '\\x1b[?1049h\\x1b[?2026h');
+let line = '';
+process.stdin.on('data', (data) => {
+  for (const key of String(data)) {
+    if (key === '\\r') {
+      process.stdout.write('echo:' + line.replace('\\x02', '^B') + ':size:' + process.stdout.rows + ' ' + process.stdout.columns + '\\n');
+      line = '';
+      continue;
+    }
+    line += key;
+    if (line === '\\x02') process.stdout.write('\\x1b[>31u');
+    if (line === '\\x02g') process.stdout.write(' Go to ');
+  }
+});
+`);
     await writeFile(executable, `#!/bin/sh
 if [ "$1:$2:$3:$4" = "--session:default:status:server" ]; then
   printf 'status: running\\nsocket: %s\\n' "$CODING_CUBE_TEST_HERDR_SOCKET"
 elif [ "$1:$2:$3:$4" = "--session:default:api:snapshot" ]; then
   cat "$CODING_CUBE_TEST_HERDR_STATE"
 elif [ "$#" = 2 ] && [ "$1:$2" = "--session:default" ]; then
-  printf 'window:%s\\033[?1049h\\n' "\${HERDR_ENV:-clean}"
-  while IFS= read -r line; do printf 'echo:%s:size:%s\\n' "$line" "$(stty size)"; done
+  exec ${JSON.stringify(process.execPath)} ${JSON.stringify(windowPath)}
 else
   exit 2
 fi
@@ -1509,10 +1628,22 @@ fi
     // the gateway — herdr refuses to start nested.
     await face.waitFor('window:clean');
     // Once it has drawn, it types its own way home: prefix, Go to, search, Enter.
-    await face.waitFor('echo:\x02g/Face 3:size:24 80');
+    await face.waitFor('echo:^Bg/Face 3:size:24 80');
     face.input('cube-probe\r');
     await face.waitFor('echo:cube-probe:size:24 80');
     face.close();
+
+    // The startup window's half: the tabs on offer, and a face opened on one of them.
+    const offered = (await (await fetch(`${httpBase}/api/herdr/tabs`)).json()).tabs;
+    assert.equal(offered.length, 6, 'the page is offered the tabs of the session');
+    const chosen = await openPty(wsBase, 0, 0, '&tab=w9%3At5');
+    await chosen.waitFor('echo:^Bg/w9:p5:size:24 80');
+    chosen.close();
+    const plain = await openPty(wsBase, 0, 0, '&tab=shell');
+    plain.input('echo "plain:$((40 + 2))"\r');
+    await plain.waitFor('plain:42');
+    assert.doesNotMatch(plain.buffer, /window:/, 'a plain shell never opens a Herdr window');
+    plain.close();
 
     const seen = [];
     const stop = await watchHerdrState(executable, () => {}, () => {}, (message) => seen.push(message.event));
@@ -1796,8 +1927,8 @@ function rejectsWebSocketOrigin(wsBase) {
   });
 }
 
-function openPty(wsBase, face, slot) {
-  const ws = new WebSocket(`${wsBase}/ws/pty?face=${face}&slot=${slot}`);
+function openPty(wsBase, face, slot, query = '') {
+  const ws = new WebSocket(`${wsBase}/ws/pty?face=${face}&slot=${slot}${query}`);
   let buffer = '';
   const waiters = new Set();
 
@@ -1813,6 +1944,9 @@ function openPty(wsBase, face, slot) {
       clearTimeout(timeout);
       ws.send(sizeFrame(80, 24));
       resolve({
+        get buffer() {
+          return buffer;
+        },
         input(data) {
           ws.send(data);
         },
@@ -1847,6 +1981,10 @@ function rejectsInvalidResize(wsBase) {
       resolve();
     });
   });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function waitUntil(check, ms = 4000) {

@@ -29,9 +29,10 @@ CODING_CUBE_HERDR=herdr CODING_CUBE_WORKSPACE="My Cube" npm start
 
 In Herdr mode each face is a full Herdr client — sidebar, tabs and split panes, mouse
 and keyboard — so a face can go anywhere in the session, and every face keeps its own
-place (Herdr 0.9 or later; 0.8 moves every client together). A face opens on its own
-`Face N` tab in the workspace, which Herdr mode creates idempotently when missing;
-existing tabs and unrelated workspaces are left alone. `ctrl+b` is Herdr's prefix as
+place (Herdr 0.9 or later; 0.8 moves every client together). If tabs are already
+open, the cube asks once whether to put those on its faces or to make a workspace of its
+own, with one `Face N` tab per face. Nothing is created before you answer. "Do not ask
+again" keeps the answer, and **Settings → Herdr tabs** changes it. `ctrl+b` is Herdr's prefix as
 usual, and the phone key row carries a `^b` key for it.
 
 ## In the cloud

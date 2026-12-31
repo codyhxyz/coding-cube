@@ -19,6 +19,7 @@ import { demoCommands } from './local-shell.js';
 import { qrSvg } from './qr.js';
 import { startShader } from './shader.js';
 import { momentumDuration, momentumSliderValue, SpaceController } from './space.js';
+import { createStartup } from './startup.js';
 import { TerminalFleet } from './terminals.js';
 import { createOriginTransport, createSessionId, createShellTransport } from './transport.js';
 import { createWorkspaceLifecycle, describeActivity, sleepPolicy } from './workspace.js';
@@ -61,6 +62,13 @@ const wakeNote = document.getElementById('wake-note');
 const wakeElapsed = document.getElementById('wake-elapsed');
 const wakeAction = document.getElementById('wake-action');
 const workspaceLive = document.getElementById('workspace-live');
+const startupSetting = document.getElementById('startup-setting');
+// Which Herdr tabs a computer's faces open on. Above the fleet for the same reason as the
+// session id below: building the first transport already refers to it.
+const startup = createStartup({
+  openTabs: () => fleet.transport.openTabs(),
+  onAvailable: (available) => { startupSetting.hidden = !available; },
+});
 const shader = startShader(document.getElementById('shader-field'));
 const HANDOFF_KEY = 'coding-cube.handoff';
 const SWIPE_HINT_KEY = 'coding-cube.swipe-hint';
@@ -171,7 +179,7 @@ function transportForHost(host = activeHost()) {
   if (host.kind !== 'agentcore') {
     refreshWorkspace = null;
     lifecycle.update({ cloud: false });
-    return createOriginTransport(host);
+    return createOriginTransport(host, { tabFor: startup.tabFor });
   }
   const fallbackBase = host.origin.replace(/\/+$/, '');
   const sessionId = agentcoreSessionId();
@@ -444,6 +452,12 @@ document.getElementById('install-copy').addEventListener('click', async (event) 
   }
   setTimeout(() => { button.textContent = 'Copy'; }, 1600);
 });
+document.getElementById('startup-choose').addEventListener('click', async () => {
+  document.getElementById('settings-panel').hidePopover();
+  if (!(await startup.reopen())) return;
+  fleet.detach();
+  fleet.attach();
+});
 updateOpacity();
 updateFaceCountValue(faceCount);
 updateMomentumValue(space.settleSeconds);
@@ -528,13 +542,17 @@ async function connectHost({ requested = false } = {}) {
     lifecycle.update({ error: null });
     setConnectionState('connected');
     showMessage('');
-    fleet.attach();
     renderSavedHosts();
     // The QR pairs a phone with this computer. A cloud host's origin is a minter that
     // serves no /api/host/info, so asking it is a console error on every cloud connect
     // and a question about the wrong machine either way.
     if (cloud) hostQr.hidden = true;
     else refreshPairingCode();
+    // Last, because it can wait on a person. Until they answer, every face keeps the shell
+    // it already has.
+    if (!cloud) await startup.decide(activeHost());
+    if (attempt !== connectAttempt) return;
+    fleet.attach();
   } catch (error) {
     if (attempt !== connectAttempt) return;
     setConnectionState(wasConnected ? 'lost' : 'unpaired');
@@ -549,6 +567,8 @@ async function connectHost({ requested = false } = {}) {
         : `Cloud unavailable: ${error.message}`;
       showMessage(message);
       lifecycle.update({ error: { message, auth: /aws login|refusing/i.test(error.message) } });
+    } else if (/^Herdr /.test(error.message)) {
+      statusBannerText.textContent = error.message;
     }
   }
 }
@@ -660,6 +680,7 @@ function switchHost(origin, options) {
   const previous = activeHost().origin;
   const host = setActiveHost(origin, options);
   if (host && host.origin !== previous) {
+    startup.reset();
     fleet.detach();
     fleet.setTransport(transportForHost(host));
   }
