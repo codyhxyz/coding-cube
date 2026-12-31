@@ -1796,6 +1796,36 @@ function rawRequest(host, port, headers, path) {
   });
 }
 
+// A replay is the newest output, whole: bounded, and never starting partway through an
+// escape sequence, whose other half would be printed at the second device as text.
+function checkTerminalHistory() {
+  const kinds = {
+    colour: '\x1b[38;5;196m',
+    title: `\x1b]0;${'t'.repeat(120)}\x07`,
+    link: `\x1b]8;;https://example.com/${'u'.repeat(90)}\x1b\\`,
+    image: `\x1bPq${'#0~\n'.repeat(60)}\x1b\\`,
+    charset: '\x1b(B',
+  };
+  for (const [kind, sequence] of Object.entries(kinds)) {
+    const unit = `${sequence}é😀`;
+    // Chunks of a prime length walk the cut across every offset in the sequence.
+    for (const size of [997, 1021]) {
+      const history = new TerminalHistory();
+      const stream = unit.repeat(Math.ceil((HISTORY_LIMIT * 1.3) / unit.length));
+      for (let at = 0; at < stream.length; at += size) history.push(stream.slice(at, at + size));
+      const replay = String(history);
+      assert.ok(stream.endsWith(replay), `${kind}: a replay is the end of what was printed`);
+      assert.ok(replay.length > HISTORY_LIMIT * 0.85 && replay.length <= HISTORY_LIMIT, `${kind}: history is bounded, kept ${replay.length}`);
+      const into = (stream.length - replay.length) % unit.length;
+      assert.ok(into === 0 || into >= sequence.length, `${kind}: a replay started ${into} characters into a sequence`);
+    }
+  }
+  const stuck = new TerminalHistory();
+  stuck.push('\x1b]');
+  for (let index = 0; index < 3000; index += 1) stuck.push('y'.repeat(1000));
+  assert.ok(String(stuck).length <= HISTORY_LIMIT, 'a sequence that never ends must not grow the history');
+}
+
 function rejectsWebSocketOrigin(wsBase) {
   const ws = new WebSocket(`${wsBase}/ws/pty?face=0&slot=0`, { headers: { origin: 'https://evil.example' } });
   return new Promise((resolve, reject) => {
@@ -1840,36 +1870,6 @@ function openPty(wsBase, face, slot) {
       });
     });
   });
-}
-
-// A replay is the newest output, whole: bounded, and never starting partway through an
-// escape sequence, whose other half would be printed at the second device as text.
-function checkTerminalHistory() {
-  const kinds = {
-    colour: '\x1b[38;5;196m',
-    title: `\x1b]0;${'t'.repeat(120)}\x07`,
-    link: `\x1b]8;;https://example.com/${'u'.repeat(90)}\x1b\\`,
-    image: `\x1bPq${'#0~\n'.repeat(60)}\x1b\\`,
-    charset: '\x1b(B',
-  };
-  for (const [kind, sequence] of Object.entries(kinds)) {
-    const unit = `${sequence}é😀`;
-    // Chunks of a prime length walk the cut across every offset in the sequence.
-    for (const size of [997, 1021]) {
-      const history = new TerminalHistory();
-      const stream = unit.repeat(Math.ceil((HISTORY_LIMIT * 1.3) / unit.length));
-      for (let at = 0; at < stream.length; at += size) history.push(stream.slice(at, at + size));
-      const replay = String(history);
-      assert.ok(stream.endsWith(replay), `${kind}: a replay is the end of what was printed`);
-      assert.ok(replay.length > HISTORY_LIMIT * 0.85 && replay.length <= HISTORY_LIMIT, `${kind}: history is bounded, kept ${replay.length}`);
-      const into = (stream.length - replay.length) % unit.length;
-      assert.ok(into === 0 || into >= sequence.length, `${kind}: a replay started ${into} characters into a sequence`);
-    }
-  }
-  const stuck = new TerminalHistory();
-  stuck.push('\x1b]');
-  for (let index = 0; index < 3000; index += 1) stuck.push('y'.repeat(1000));
-  assert.ok(String(stuck).length <= HISTORY_LIMIT, 'a sequence that never ends must not grow the history');
 }
 
 function sizeFrame(cols, rows) {
