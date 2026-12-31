@@ -6,7 +6,7 @@ Three films and eight stills. The page being filmed is the real site build. In t
 |---|---|---|
 | `which-window` | 17.5 s | Six windows in a pile lay themselves flat, then fold into a cube. The tests are on top. |
 | `one-agent` | 21 s | One terminal, then the cube it belongs to, then where each job lives. |
-| `things-will-be-different` | 55.8 s | The cube in Liberty City, cut for cut with GTA IV's first trailer. **Draft, not licensed: see below.** |
+| `things-will-be-different` | 41.6 s | Eighteen things to do with a cube, in Liberty City, to GTA IV's first trailer. **Draft, not licensed: see below.** |
 
 The first two come in `wide` (1920x1080) and `tall` (1080x1350), at 60 fps with music. Their music is synthesized by `music.py`, so there is nothing to license.
 
@@ -27,20 +27,20 @@ The trailer's picture and sound belong to Rockstar and its licensors. They are d
 ```bash
 yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]" --merge-output-format mp4 -o out/gta/trailer.mp4 "https://www.youtube.com/watch?v=M80K51DosFo"
 ffmpeg -i out/gta/trailer.mp4 -t 56.2 -an -c:v libx264 -preset veryfast -crf 8 -g 1 -pix_fmt yuv420p out/gta/intra.mp4
-uv run gta.py track     # follow the trailer's camera; name shots to redo only those
-node gta.mjs            # film the cube on a transparent page; frame numbers for stills
-uv run gta.py film      # key out the skies, put the cube behind the city, encode
+node gta.mjs            # film the cube on a transparent page; name shots or frames to redo only those
+uv run gta.py film      # put the city behind it, cut the music, encode; `still 520 577` for stills
 ```
 
-`gta.json` has one line per shot: where the cube sits, how it turns, and how bright that sky is. How the trailer cuts, which is what the film copies:
+`gta-shots.mjs` has one entry per shot: what is on each face, how the cube turns, what the hand does. `gta.json` has the cuts and the city behind them.
 
-- **0 to 16 s:** four slow shots, each fading up from black and back. The text ticks over at eight lines a second.
-- **16.75 s:** the orchestra lands and it cuts on every beat, 0.8 to 1.1 s apart, for fourteen shots. Each cut turns the cube, and the text comes in four hits a beat.
-- **30.5 s:** the beat drops out. Long shots again, and one real dissolve into the skyline.
-- **47 s:** the IV draws itself over the skyline, then everything outside it goes dark. Here the cube does that.
+- **Cut on the music, not on the trailer.** The strings are steady, four pulses a second, but the trailer's own cuts wander up to 0.13 s either side of the beat. Copying them made the turns look late. Every cut is now on a beat, and every turn, keypress and reply on a pulse.
+- **One idea a shot.** Each is a different way to use the cube, and most are a second long, so it has to read at a glance. The cube is in front in all but two.
+- **A face keeps its job.** You talk to Fore, Crown has the tests, Port has the diff, for the whole film. The Crown that caught the agent out at 6 s is the one that goes green at 30 s.
+- **Music:** the trailer straight through to 30.5 s, then Niko's "Perhaps here, things will be different", then the last swell.
 
 ## What is staged
 
 - The pile of windows and the fold are drawn for the film. The app starts as a cube.
 - The camera moves on a script, and the recording plays faster than real time.
-- In the first two, everything on the faces is real output. In `things-will-be-different` it is a stress-test log. `record.mjs` makes a new recording and spends tokens.
+- In the first two, everything on the faces is real output. `record.mjs` makes a new recording and spends tokens.
+- In `things-will-be-different` the agents' lines are written and the city is composited in. The bar chart is this repo's first 50 commits by hour. Turning, throwing, clicking a face, see-through faces and six to ten sides are in the app; going inside the cube is not.
