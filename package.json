@@ -23,5 +23,8 @@
     "node-pty": "^1.1.0",
     "qrcode-generator": "^2.0.4",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }
