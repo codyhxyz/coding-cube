@@ -22,6 +22,10 @@ npm install            # from the repo root — the build reads root node_module
 npm --prefix site run deploy
 ```
 
+`build.mjs` bundles `public/app` into one hashed script under `/assets/` and inlines the
+styles; `npm start` serves the same source unbundled. It finds its entry points in
+`index.html` and in `new Worker('/app/…')` calls, so neither needs listing.
+
 Functions are picked up from `site/functions/` automatically. To check they still compile
 without deploying:
 

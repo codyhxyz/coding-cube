@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -768,6 +768,13 @@ try {
   face10.close();
   await waitUntil(() => runtime.terminalGrid.sessions.size === 0);
   assert.equal(runtime.terminalGrid.sessions.size, 0, 'closing the last browser client should detach its proxy');
+  // node-pty 1.1.0 left one /dev/ptmx open per spawn on macOS, and macOS allows 511 of them
+  // across every process, so a gateway that ran for weeks could take the whole machine's
+  // terminals with it. The runtime is in this process, so its handles are this process's.
+  if (process.platform === 'darwin') {
+    await waitUntil(() => openPtyHandles() === 0);
+    assert.equal(openPtyHandles(), 0, 'a closed terminal must not leave its pty handle open');
+  }
   console.log('smoke ok');
 } finally {
   await runtime.stop();
@@ -1854,6 +1861,11 @@ function openPty(wsBase, face, slot) {
       });
     });
   });
+}
+
+function openPtyHandles() {
+  const files = execFileSync('/usr/sbin/lsof', ['-nP', '-p', String(process.pid)], { encoding: 'utf8' });
+  return files.split('\n').filter((line) => line.includes('/dev/ptmx')).length;
 }
 
 function sizeFrame(cols, rows) {
