@@ -1,17 +1,26 @@
+import { programs } from './demo-programs.js';
+
 // A real, typeable shell that runs in the page itself, so a terminal is never
-// dead. It prints nothing it was not asked to print: connection state and setup
-// live in the interface, not in the scrollback.
+// dead. Connection state and setup live in the interface, not in the scrollback.
 
 // What the demo shell can do. Each one computes its answer; none pretends there is a
 // filesystem or a machine behind it, because there is not one.
 export function demoCommands() {
   return {
     help(_args, { println }) {
+      println('  life     cells that live and die by their neighbours');
+      println('  maze     carve a maze, then solve it');
+      println('  sort     watch a shell sort');
+      println('  clock    the time, large');
+      println('  primes   count primes until you stop it');
       println('  echo     print its arguments');
       println('  date     the time here');
-      println('  history  what you have typed in this face');
+      println('  history  what you have typed on this face');
       println('  clear    clear this terminal');
-      println('  Attach a computer for a full shell.');
+      println();
+      println('  Any key stops a program.');
+      println('  Attach a computer to get a full shell here.');
+      println();
     },
     echo(args, { println }) {
       println(args.join(' '));
@@ -25,8 +34,12 @@ export function demoCommands() {
     clear(_args, { term }) {
       term.write('\x1b[2J\x1b[H');
     },
+    ...programs,
   };
 }
+
+const ENTER_SCREEN = '\x1b[?1049h\x1b[?25l';
+const LEAVE_SCREEN = '\x1b[?1049l\x1b[?25h';
 
 export function createLocalShell({ term, facet, commands = demoCommands() }) {
   let line = '';
@@ -34,8 +47,10 @@ export function createLocalShell({ term, facet, commands = demoCommands() }) {
   const history = [];
   let historyIndex = 0;
   let disposed = false;
+  // The command in the foreground: how to stop it, and when the prompt is back.
+  let running = null;
 
-  const prompt = () => `\x1b[38;5;245m${facet.name.toLowerCase()}\x1b[0m $ `;
+  const prompt = () => `\x1b[38;5;245m${facet.name.toLowerCase().replace(' ', '-')}\x1b[0m $ `;
   const write = (text) => term.write(text);
   const newline = () => write('\r\n');
 
@@ -58,26 +73,48 @@ export function createLocalShell({ term, facet, commands = demoCommands() }) {
     const command = commands[name];
     // Not red: whoever typed this did nothing wrong, the demo just does not have it.
     if (!command) {
-      println(`\x1b[38;5;245m${name}: not in this demo shell — try\x1b[0m \x1b[1mhelp\x1b[0m`);
+      println(`\x1b[38;5;245m${name} is not in this shell. Try\x1b[0m \x1b[1mhelp\x1b[0m`);
       return;
     }
+    const { signal } = running;
+    if (command.fullScreen) write(ENTER_SCREEN);
     try {
-      await command(args, { println, term, history: [...history] });
+      await command(args, { println: (text) => { if (!disposed) println(text); }, term, history: [...history], signal });
     } catch (error) {
-      println(`\x1b[31m${error.message}\x1b[0m`);
+      if (!disposed) println(`\x1b[31m${error.message}\x1b[0m`);
     }
+    // dispose() has already left the alternate screen, and the terminal now belongs to
+    // whatever replaced this shell.
+    if (command.fullScreen && !disposed) write(LEAVE_SCREEN);
+  };
+
+  const execute = (input) => {
+    const controller = new AbortController();
+    running = { signal: controller.signal, stop: () => controller.abort(), fullScreen: Boolean(commands[words(input)[0]]?.fullScreen) };
+    running.done = runLine(input).then(() => {
+      running = null;
+      if (!disposed) render();
+    });
+    return running.done;
   };
 
   const onData = term.onData(async (data) => {
     if (disposed) return;
     for (const chunk of splitKeys(data)) {
+      if (running) {
+        // Any key stops a program. One that types something is kept, so a visitor who
+        // clicks a busy face and types `ls` gets `ls`.
+        running.stop();
+        await running.done;
+        if (disposed) return;
+        if (chunk.length !== 1 || chunk < ' ' || chunk === '\x7f') continue;
+      }
       if (chunk === '\r' || chunk === '\n') {
         newline();
         const input = line;
         line = '';
         cursor = 0;
-        await runLine(input);
-        render();
+        await execute(input);
       } else if (chunk === '\x7f' || chunk === '\b') {
         if (cursor > 0) {
           line = line.slice(0, cursor - 1) + line.slice(cursor);
@@ -126,14 +163,21 @@ export function createLocalShell({ term, facet, commands = demoCommands() }) {
   render();
 
   return {
-    println(text) {
-      if (!disposed) println(text);
-    },
-    reprompt() {
-      if (!disposed) render();
+    /** Runs a command as though it had been typed here. */
+    run(input) {
+      if (disposed || running || line) return;
+      line = input;
+      cursor = input.length;
+      render();
+      newline();
+      line = '';
+      cursor = 0;
+      execute(input);
     },
     dispose() {
+      if (running?.fullScreen) write(LEAVE_SCREEN);
       disposed = true;
+      running?.stop();
       onData.dispose();
     },
   };

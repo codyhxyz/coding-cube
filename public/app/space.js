@@ -1,5 +1,5 @@
 import { isPageActive, onPageActivity } from './activity.js';
-import { drumScale, FACETS } from './facets.js';
+import { FACETS } from './facets.js';
 
 export const SETTLE_SECONDS = 10;
 export const MAX_SETTLE_SECONDS = 300;
@@ -10,10 +10,10 @@ export const MAX_DRAG_ANGULAR_SPEED = 540;
 export const DRAG_STOP_SPEED = 2;
 export const DRAG_DAMPING = Math.log(MAX_DRAG_ANGULAR_SPEED / DRAG_STOP_SPEED) / SETTLE_SECONDS;
 const DRAG_SENSITIVITY = 0.28;
-// The zoom a focused face is read at. Divided by the drum fit so the panel fills the
-// same amount of the viewport at ten faces as at six; at six the fit is 1 and this is
-// the 1.08 the cube has always focused at.
-const FOCUS_ZOOM = 1.08;
+const TURN_MS = 420;
+// How far the cube turns when you step back from a face: enough to see it is a cube, with
+// the face you left still the one in front.
+const STEP_BACK = { x: -22, y: 34 };
 const DRAG_SAMPLE_TIMEOUT_MS = 80;
 const MIN_ZOOM = 0.72;
 const MAX_ZOOM = 1.42;
@@ -54,13 +54,14 @@ export class SpaceController {
     this.onFocus = onFocus || (() => {});
     this.onMove = onMove || (() => {});
     this.onRelease = onRelease || (() => {});
-    this.rotation = { x: -22, y: 34 };
+    this.rotation = { ...STEP_BACK };
     this.velocity = { x: 3.6, y: 4.8 };
     this.inertia = false;
     this.zoom = 1;
     this.focused = null;
     this.drag = null;
     this.frame = 0;
+    this.turningUntil = 0;
     this.settleSeconds = SETTLE_SECONDS;
     this.zeroGravity = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.windowActive = isPageActive();
@@ -85,7 +86,7 @@ export class SpaceController {
       if (event.key !== 'Escape' || !event.shiftKey || this.focused === null) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      this.release();
+      this.stepBack();
     }, true);
 
     if (!this.zeroGravity) this.velocity = { x: 0, y: 0 };
@@ -139,9 +140,8 @@ export class SpaceController {
     // a turn. Land on the equivalent nearest where the rig already is, or the 420ms
     // transition takes the long way round and a swipe left animates to the right.
     this.rotation = { x: nearestTurn(facet.view.x, this.rotation.x), y: nearestTurn(facet.view.y, this.rotation.y) };
-    this.zoom = FOCUS_ZOOM / drumScale(FACETS.length);
     this.#markPanels();
-    this.#apply(true);
+    this.#turn();
     this.onFocus(face);
     this.#schedule();
   }
@@ -150,6 +150,28 @@ export class SpaceController {
     this.focused = null;
     this.#markPanels();
     this.onRelease();
+  }
+
+  /** Leaves a face and swings the cube round far enough to be a cube again. */
+  stepBack() {
+    const facet = FACETS.find((item) => item.face === this.focused);
+    if (!facet) return;
+    this.release();
+    // A cap is looked at along the axis, so stepping back from it is tipping it away.
+    const x = facet.cap ? facet.view.x * 0.6 : STEP_BACK.x;
+    this.rotation = { x: nearestTurn(x, this.rotation.x), y: this.rotation.y + STEP_BACK.y };
+    this.#turn();
+  }
+
+  /** Turns the cube by whole steps, for the arrow keys. */
+  turnBy(x, y) {
+    if (this.focused !== null || this.drag) return;
+    this.#advance(Date.now());
+    this.velocity = { x: 0, y: 0 };
+    this.inertia = false;
+    this.#pause();
+    this.rotation = { x: this.rotation.x + x, y: this.rotation.y + y };
+    this.#turn();
   }
 
   dragInput({ type, id = 'hand', x = 0, y = 0, time = performance.now(), panelFace: startFace = null } = {}) {
@@ -245,7 +267,7 @@ export class SpaceController {
 
     // Tapping away is the touch equivalent of Shift+Escape, which phones do not have.
     if (type === 'end' && !moved && this.focused !== null) {
-      this.release();
+      this.stepBack();
       return true;
     }
 
@@ -311,7 +333,7 @@ export class SpaceController {
   }
 
   #kick(dx, dy, strength) {
-    if (!this.zeroGravity || this.inertia || (!dx && !dy)) return;
+    if (!this.zeroGravity || this.inertia || Date.now() < this.turningUntil || (!dx && !dy)) return;
     const now = Date.now();
     this.#advance(now);
     this.velocity.y += dx * strength;
@@ -381,10 +403,17 @@ export class SpaceController {
     this.rig.querySelectorAll('.panel').forEach((panel) => {
       panel.classList.toggle('is-focused', Number(panel.dataset.face) === this.focused);
     });
+    this.rig.classList.toggle('is-focused', this.focused !== null);
   }
 
-  #apply(animated = false) {
-    this.rig.style.transition = animated ? 'transform 420ms cubic-bezier(.2,.9,.2,1), filter 160ms ease' : 'filter 160ms ease';
+  // Goes to the current rotation over TURN_MS rather than at once.
+  #turn() {
+    this.turningUntil = Date.now() + TURN_MS;
+    this.#apply();
+  }
+
+  #apply() {
+    this.rig.classList.toggle('is-turning', !this.drag && Date.now() < this.turningUntil);
     this.rig.style.setProperty('--rx', `${this.rotation.x}deg`);
     this.rig.style.setProperty('--ry', `${this.rotation.y}deg`);
     this.rig.style.setProperty('--scale', String(this.zoom));

@@ -1,4 +1,5 @@
 import { isPageActive, onPageActivity } from './activity.js';
+import { airSwipeSupported, createAirSwipe } from './air-swipe.js';
 import { DEFAULT_AGENTCORE_ORIGIN, DEFAULT_WEB_ORIGIN, pairingUrl, parseFragment } from './connection-config.js';
 import {
   activeHost,
@@ -11,57 +12,35 @@ import {
   removeHost,
   setActiveHost,
 } from './connection.js';
-import { airSwipeSupported, createAirSwipe } from './air-swipe.js';
-import { capClipPath, capPadding, capSize, clampFaces, DEFAULT_FACES, FACETS, frontFace, MAX_FACES, MIN_FACES, neighbourFace, setFaceCount } from './facets.js';
+import { createCubeView } from './cube-view.js';
+import { clampFaces, DEFAULT_FACES, FACETS, frontFace, MAX_FACES, MIN_FACES, neighbourFace, setFaceCount } from './facets.js';
 import { trackKeyboardInset } from './keyboard-inset.js';
 import { createKeyRow } from './key-row.js';
 import { demoCommands } from './local-shell.js';
 import { qrSvg } from './qr.js';
-import { startShader } from './shader.js';
 import { momentumDuration, momentumSliderValue, SpaceController } from './space.js';
 import { TerminalFleet } from './terminals.js';
 import { createOriginTransport, createSessionId, createShellTransport } from './transport.js';
 import { createWorkspaceLifecycle, describeActivity, sleepPolicy } from './workspace.js';
 
-const rig = document.getElementById('rig');
-const viewport = document.getElementById('viewport');
-const portList = document.getElementById('port-list');
-const faceCountInput = document.getElementById('face-count');
-const faceCountValue = document.getElementById('face-count-value');
-const opacityInput = document.getElementById('face-opacity');
-const opacityValue = document.getElementById('face-opacity-value');
-const momentumInput = document.getElementById('momentum-duration');
-const momentumValue = document.getElementById('momentum-duration-value');
-const gravityInput = document.getElementById('zero-gravity');
-const swipeSettings = document.getElementById('air-swipe-settings');
-const swipeInput = document.getElementById('air-swipe');
-const swipeStatus = document.getElementById('air-swipe-status');
-const swipeCamera = document.getElementById('air-swipe-camera');
-const swipeVideo = document.getElementById('air-swipe-video');
-const swipeHint = document.getElementById('swipe-hint');
-const statusBanner = document.getElementById('status-banner');
-const statusBannerText = document.getElementById('status-banner-text');
-const statusBannerAction = document.getElementById('status-banner-action');
-const lostBanner = document.getElementById('lost-banner');
-const desktopShells = document.getElementById('desktop-shells');
-const connectStatusLabel = document.getElementById('connect-status-label');
-const connectForm = document.getElementById('connect-form');
-const connectHostInput = document.getElementById('connect-host');
-const connectTokenInput = document.getElementById('connect-token');
-const connectMessage = document.getElementById('connect-message');
-const connectSaved = document.getElementById('host-list');
-const hostPolicy = document.getElementById('host-policy');
-const hostDirect = document.getElementById('host-direct');
-const hostQr = document.getElementById('host-qr');
-const wake = document.getElementById('wake');
-const wakeDot = wake.querySelector('i');
-const wakeLabel = document.getElementById('wake-label');
-const wakeDetail = document.getElementById('wake-detail');
-const wakeNote = document.getElementById('wake-note');
-const wakeElapsed = document.getElementById('wake-elapsed');
-const wakeAction = document.getElementById('wake-action');
-const workspaceLive = document.getElementById('workspace-live');
-const shader = startShader(document.getElementById('shader-field'));
+const $ = (id) => document.getElementById(id);
+const rig = $('rig');
+const faceCountInput = $('face-count');
+const opacityInput = $('face-opacity');
+const momentumInput = $('momentum-duration');
+const gravityInput = $('zero-gravity');
+const swipeInput = $('air-swipe');
+const swipeCamera = $('air-swipe-camera');
+const status = $('connect-status');
+const connectPanel = $('connect-panel');
+const connectForm = $('connect-form');
+const connectHostInput = $('connect-host');
+const connectTokenInput = $('connect-token');
+const hostList = $('host-list');
+const hostDirect = $('host-direct');
+const hostQr = $('host-qr');
+const desktopShells = $('desktop-shells');
+const workspaceLive = $('workspace-live');
 const HANDOFF_KEY = 'coding-cube.handoff';
 const SWIPE_HINT_KEY = 'coding-cube.swipe-hint';
 const SWIPE_HINT_TIMES = 3;
@@ -85,6 +64,9 @@ let refreshWorkspace = null;
 // A cancelled wake must stay cancelled through a tab switch, or returning to the page
 // silently restarts the machine the user just declined to wait for.
 let cloudCancelled = false;
+// Why each face that lost its connection lost it. Shown in Computers, where somebody who
+// attached one will look, and never over the cube.
+const troubles = new Map();
 
 // Six terminals retrying and a workspace waking from sleep are the same picture. This
 // is the thing that tells them apart, and it must exist before the first transport is
@@ -94,6 +76,7 @@ const lifecycle = createWorkspaceLifecycle({
   refresh: () => refreshWorkspace?.(),
 });
 lifecycle.update({ faceCount });
+
 
 // Memoised, and that is load-bearing rather than an optimisation: without it the private
 // browsing branch mints a *different* id on every call, so nothing that compares this against
@@ -241,6 +224,16 @@ function transportForHost(host = activeHost()) {
   });
 }
 
+const view = createCubeView({
+  rig,
+  net: $('net'),
+  shadow: $('shadow'),
+  onPick(face) {
+    if (space.focused === face) space.stepBack();
+    else space.focus(face);
+  },
+  onStepBack: () => space.stepBack(),
+});
 const fleet = new TerminalFleet({
   slot: 0,
   transport: transportForHost(),
@@ -253,37 +246,37 @@ const fleet = new TerminalFleet({
     if (!open && connectionState === 'connected') setConnectionState('lost');
     if (open && connectionState !== 'connected') setConnectionState('connected');
   },
-  onCtrlChange(armed) {
-    keyRow.setCtrl(armed);
+  onCtrlChange: (armed) => keyRow.setCtrl(armed),
+  onLive: (face, printing) => view.live(face, printing),
+  onTrouble(face, reason) {
+    if (reason) troubles.set(face, reason);
+    else if (!troubles.delete(face)) return;
+    view.trouble(face, reason);
+    renderComputers();
   },
   commands: demoCommands(),
 });
 const space = new SpaceController({
-  viewport,
+  viewport: $('viewport'),
   rig,
   onFocus(face) {
+    // The room dims around a face in use; see styles.css.
+    document.body.classList.add('is-focused');
     fleet.focus(face);
-    shader.setFocus(face);
-    updatePortState(face);
+    view.focus(face);
     // The local shell is a real terminal, so the keys matter even unattached.
-    if (matchMedia('(pointer: coarse)').matches) {
-      document.body.classList.add('is-terminal-focused');
-      keyRow.show();
-    }
+    if (matchMedia('(pointer: coarse)').matches) keyRow.show();
   },
-  onMove(rotation) {
-    shader.setOrbit(rotation);
-  },
+  onMove: (rotation) => view.turn(rotation),
   onRelease() {
-    shader.setFocus(null);
-    updatePortState(null);
-    document.body.classList.remove('is-terminal-focused');
+    document.body.classList.remove('is-focused');
+    view.focus(null);
     keyRow.hide();
     fleet.blur();
   },
 });
 const keyRow = createKeyRow({
-  element: document.getElementById('key-row'),
+  element: $('key-row'),
   onKey: (key) => fleet.sendKey(key),
   onCtrl: (armed) => fleet.setCtrlArmed(armed),
   onRelease: () => space.release(),
@@ -296,10 +289,10 @@ const keyRow = createKeyRow({
     }
   },
 });
-// The side a cap was entered from, so swiping back off the Crown or Keel returns there.
+// The side a cap was entered from, so swiping back off the top or bottom returns there.
 let swipeSide = 0;
 const swipe = createAirSwipe({
-  video: swipeVideo,
+  video: $('air-swipe-video'),
   onSwipe(direction) {
     const current = space.focused ?? frontFace(space.rotation);
     if (!FACETS.find((facet) => facet.face === current)?.cap) swipeSide = current;
@@ -311,39 +304,53 @@ const swipe = createAirSwipe({
     if (ready) showSwipeHint();
   },
   onStatus(status, active) {
-    swipeStatus.value = status;
+    $('air-swipe-status').value = status;
     if (active === undefined) return;
     swipeInput.checked = active;
     document.body.classList.toggle('has-air-swipe', active);
   },
 });
 
-renderFaces();
-renderPorts();
-renderSavedHosts();
+view.build();
+renderComputers();
 trackKeyboardInset();
 // Terminals come up immediately and are typeable with or without a computer.
 fleet.start();
 fleet.setWindowActive(isPageActive());
 space.bind();
 connectHost();
-momentumInput.value = String(momentumSliderValue(space.settleSeconds));
-gravityInput.checked = space.zeroGravity;
+
 // The bounds are the measured shell ceiling, not two numbers typed into the markup.
 faceCountInput.min = String(MIN_FACES);
 faceCountInput.max = String(MAX_FACES);
 faceCountInput.value = String(faceCount);
+momentumInput.value = String(momentumSliderValue(space.settleSeconds));
+gravityInput.checked = space.zeroGravity;
+showFaceCount(faceCount);
+showOpacity();
+showMomentum();
 
-opacityInput.addEventListener('input', updateOpacity);
-faceCountInput.addEventListener('input', () => updateFaceCountValue(clampFaces(faceCountInput.value)));
+faceCountInput.addEventListener('input', () => showFaceCount(clampFaces(faceCountInput.value)));
 // Rebuilt on change, not input: dragging six to ten would otherwise tear the whole
 // fleet down and back up four times on the way, once per step the thumb passes over.
 faceCountInput.addEventListener('change', () => applyFaceCount(faceCountInput.value));
-momentumInput.addEventListener('input', updateMomentum);
-gravityInput.addEventListener('change', () => space.setZeroGravity(gravityInput.checked));
+opacityInput.addEventListener('input', showOpacity);
+momentumInput.addEventListener('input', () => {
+  space.setMomentumDuration(momentumDuration(momentumInput.value));
+  showMomentum();
+});
+gravityInput.addEventListener('change', () => {
+  space.setZeroGravity(gravityInput.checked);
+  showMomentum();
+});
+
 // Without WebGPU there is nothing to offer, so the setting is never shown rather than
 // shown as unsupported to somebody who did not ask for it.
-swipeSettings.hidden = !airSwipeSupported();
+$('air-swipe-settings').hidden = !airSwipeSupported();
+if (airSwipeSupported()) {
+  navigator.mediaDevices?.addEventListener('devicechange', refreshCameras);
+  refreshCameras();
+}
 swipeInput.addEventListener('change', async () => {
   if (!swipeInput.checked) {
     swipe.disable();
@@ -359,10 +366,32 @@ swipeCamera.addEventListener('change', async () => {
   await swipe.selectCamera(swipeCamera.value);
   swipeCamera.disabled = false;
 });
-if (!swipeSettings.hidden) {
-  navigator.mediaDevices?.addEventListener('devicechange', refreshCameras);
-  refreshCameras();
-}
+
+// With no face in use the keyboard belongs to the cube: a number goes to that face, the
+// arrows turn it, and anything else somebody types goes to the face in front of them.
+window.addEventListener('keydown', (event) => {
+  if (space.focused !== null || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.target.closest?.('input, select, textarea, [popover]') || document.querySelector('[popover]:popover-open')) return;
+  const sides = FACETS.filter((facet) => !facet.cap).length;
+  const turn = { ArrowLeft: [0, 360 / sides], ArrowRight: [0, -360 / sides], ArrowUp: [-45, 0], ArrowDown: [45, 0] }[event.key];
+  if (turn) {
+    event.preventDefault();
+    space.turnBy(...turn);
+    return;
+  }
+  // Space and Enter press whichever button has the keyboard.
+  if (event.key.length !== 1 || event.key === ' ') return;
+  event.preventDefault();
+  const digit = /^\d$/.test(event.key) ? (Number(event.key) + 9) % 10 : null;
+  if (digit !== null) {
+    space.focus(digit);
+    return;
+  }
+  const face = frontFace(space.rotation);
+  space.focus(face);
+  fleet.input(face, event.key);
+});
+
 onPageActivity((active) => {
   fleet.setWindowActive(active);
   // A backgrounded tab is not asking for workspace details, and every refresh is an
@@ -373,12 +402,13 @@ onPageActivity((active) => {
   if (active) connectHost();
 });
 
+
 connectForm.addEventListener('submit', (event) => {
   event.preventDefault();
   clearCancel();
   const host = switchHost(connectHostInput.value, { token: connectTokenInput.value.trim() });
   if (!host) {
-    showMessage('That does not look like an address. Try something like mymac.tailnet.ts.net.');
+    showMessage('That is not an address. Try something like mymac.tailnet.ts.net.');
     return;
   }
   connectTokenInput.value = '';
@@ -391,7 +421,7 @@ connectHostInput.addEventListener('input', () => {
   if (host) connectHostInput.value = host;
   if (token) connectTokenInput.value = token;
 });
-document.getElementById('connect-paste').addEventListener('click', async () => {
+$('connect-paste').addEventListener('click', async () => {
   try {
     const text = await navigator.clipboard.readText();
     const { host, token } = parseFragment(text.split('#')[1] || '');
@@ -403,50 +433,29 @@ document.getElementById('connect-paste').addEventListener('click', async () => {
     if (token) connectTokenInput.value = token;
     connectForm.requestSubmit();
   } catch {
-    showMessage("Couldn't read the clipboard — paste the link into the address field instead.");
+    showMessage("This browser won't share the clipboard. Paste the link into the address field instead.");
   }
-});
-document.getElementById('retry-now').addEventListener('click', () => {
-  clearCancel();
-  fleet.retryNow();
-  connectHost({ requested: true });
-});
-wakeAction.addEventListener('click', () => {
-  if (lifecycle.state === 'waking') {
-    cancelWake();
-    return;
-  }
-  clearCancel();
-  fleet.retryNow();
-  connectHost({ requested: true });
 });
 // Opening the panel or taking the command is the signal that a host may be about
 // to appear; only then is it worth watching loopback. It is also the moment the plan
 // allows a workspace to be asked how it is doing — see setDetailInterest.
-document.getElementById('connect-panel').addEventListener('toggle', (event) => {
+connectPanel.addEventListener('toggle', (event) => {
   lifecycle.setDetailInterest(event.newState === 'open' && connectionState === 'connected');
   if (event.newState === 'open') watchForHost();
 });
-document.getElementById('host-add').addEventListener('click', () => {
-  connectForm.hidden = !connectForm.hidden;
-  if (!connectForm.hidden) connectHostInput.focus();
-});
-document.getElementById('install-copy').addEventListener('click', async (event) => {
+$('install-copy').addEventListener('click', async (event) => {
   const button = event.currentTarget;
   watchForHost();
   try {
-    await navigator.clipboard.writeText(document.getElementById('install-command').textContent.trim());
+    await navigator.clipboard.writeText($('install-command').textContent.trim());
     button.textContent = 'Copied';
   } catch {
-    // Selecting it is the fallback when the clipboard is unavailable.
-    getSelection()?.selectAllChildren(document.getElementById('install-command'));
-    button.textContent = 'Select it';
+    // Selecting it is what is left when the clipboard is unavailable.
+    getSelection()?.selectAllChildren($('install-command'));
+    button.textContent = 'Selected';
   }
   setTimeout(() => { button.textContent = 'Copy'; }, 1600);
 });
-updateOpacity();
-updateFaceCountValue(faceCount);
-updateMomentumValue(space.settleSeconds);
 
 /**
  * @param {{requested?: boolean}} [options] `requested` when a person asked for this
@@ -476,9 +485,10 @@ async function connectHost({ requested = false } = {}) {
     if (hosted && cloud && !activeHost().token) {
       setConnectionState('demo');
       if (requested) {
-        connectForm.hidden = false;
-        showMessage('The cloud is private. Paste its pairing code to use it.');
+        $('host-add').open = true;
+        connectHostInput.value = activeHost().origin;
         connectTokenInput.focus();
+        showMessage('The cloud is private. Enter its pairing code to use it.');
       }
       return;
     }
@@ -498,7 +508,7 @@ async function connectHost({ requested = false } = {}) {
         location.href = plan.directUrl;
         return;
       }
-      showMessage(`${plan.host.name} did not answer. It has no secure address, so it can only be opened directly.`);
+      showMessage(`${plan.host.name} did not answer. It has no https address, so this page cannot reach it.`);
       return;
     }
     hostDirect.hidden = true;
@@ -511,14 +521,14 @@ async function connectHost({ requested = false } = {}) {
     if (attempt !== connectAttempt) return;
     if (probe.reason === 'unauthorized') {
       setConnectionState('unpaired');
-      showMessage('That computer needs a pairing code. Copy the one printed by npm start.');
+      showMessage('That computer needs its pairing code. It is printed where Coding Cube is running.');
       return;
     }
     // Only reachable once somebody has entered a code, because an unpaired browser never
     // gets this far. So it is a wrong code, not a bewildering one — say which.
     if (probe.code === 'PAIRING_REQUIRED') {
       setConnectionState('unpaired');
-      showMessage('That pairing code did not work. Copy the one printed by npm start.');
+      showMessage('That pairing code did not work. Check it and try again.');
       lifecycle.update({ error: { message: 'That pairing code did not work.', pairing: true } });
       return;
     }
@@ -529,7 +539,7 @@ async function connectHost({ requested = false } = {}) {
     setConnectionState('connected');
     showMessage('');
     fleet.attach();
-    renderSavedHosts();
+    renderComputers();
     // The QR pairs a phone with this computer. A cloud host's origin is a minter that
     // serves no /api/host/info, so asking it is a console error on every cloud connect
     // and a question about the wrong machine either way.
@@ -545,76 +555,57 @@ async function connectHost({ requested = false } = {}) {
     if (activeHost().kind === 'agentcore') {
       const unreachable = /failed to fetch|networkerror|load failed/i.test(error.message);
       const message = unreachable
-        ? `The cloud is served from ${DEFAULT_WEB_ORIGIN.replace(/^https?:\/\//, '')}. Open it there — this page cannot reach it.`
+        ? `The cloud is served from ${DEFAULT_WEB_ORIGIN.replace(/^https?:\/\//, '')}. Open it there; this page cannot reach it.`
         : `Cloud unavailable: ${error.message}`;
       showMessage(message);
       lifecycle.update({ error: { message, auth: /aws login|refusing/i.test(error.message) } });
+    } else if (requested) {
+      showMessage(`${activeHost().name} did not answer. Check that Coding Cube is running on it.`);
     }
   }
 }
 
 function setConnectionState(state) {
+  const arrived = connectionState !== state;
   connectionState = state;
-  const host = activeHost();
-  const labels = {
-    connecting: 'Connecting…',
-    unpaired: 'Not connected',
-    demo: 'Demo',
-    connected: host.name,
-    lost: 'Reconnecting…',
-  };
-  document.body.classList.toggle('is-unpaired', state === 'unpaired');
   document.body.classList.toggle('is-demo', state === 'demo');
-  document.body.classList.toggle('is-connecting', state === 'connecting');
-  document.body.classList.toggle('is-lost', state === 'lost');
   document.body.classList.toggle('is-connected', state === 'connected');
-  connectStatusLabel.textContent = labels[state];
   // In demo there is no cloud workspace to have a lifecycle, and claiming one would put
   // "Sleeping" on a machine that was never asked to exist. Clearing the error with it
-  // matters because a stale one would keep painting "Needs attention" over the cube.
+  // matters because a stale one would keep saying "Needs attention".
   if (state === 'demo') lifecycle.update({ cloud: false, error: null, preparing: false, faces: 0 });
-  else lifecycle.update({ cloud: host.kind === 'agentcore', connection: state });
-  updateBanners();
-  renderSavedHosts();
+  else lifecycle.update({ cloud: activeHost().kind === 'agentcore', connection: state });
+  if (state === 'demo' && arrived) fleet.openDemo();
+  renderComputers();
 }
 
 function showMessage(text) {
-  connectMessage.textContent = text;
+  $('connect-message').textContent = text;
 }
 
-// Two surfaces narrating the same event end up contradicting each other. While the cube
-// is showing real lifecycle progress, the generic banners stand down.
-function updateBanners() {
-  const covered = !wake.hidden;
-  const demo = connectionState === 'demo';
-  statusBanner.hidden = (connectionState !== 'unpaired' && !demo) || covered;
-  // "No computer attached" is a fault report, and it is the wrong sentence for someone
-  // who never attached one: nothing is missing yet, and what they have is already real.
-  statusBannerText.textContent = demo
-    ? 'Demo — these six shells run right here in your browser.'
-    : 'No computer attached.';
-  statusBannerAction.textContent = demo ? 'Attach a computer' : 'Attach';
-  lostBanner.hidden = connectionState !== 'lost' || covered;
+/** What this page is plugged into, in one line. Everything longer is in the panel. */
+function connection() {
+  const host = activeHost();
+  const life = lifecycle.snapshot();
+  if (connectionState === 'demo') return { invite: true };
+  // The words the workspace has for itself beat anything the socket count can say.
+  if (life.state) {
+    return { name: host.name, note: [life.label, life.elapsed].filter(Boolean).join(' '), tone: life.tone, detail: life.detail, action: life.action };
+  }
+  if (connectionState === 'connecting') return { name: host.name, note: 'Connecting', tone: 'busy' };
+  if (connectionState === 'lost') return { name: host.name, note: 'Reconnecting', tone: 'busy', action: 'Retry now' };
+  if (connectionState === 'unpaired') {
+    // Somebody who has never had a computer here is not missing one.
+    if (!host.lastConnected && !host.token) return { invite: true };
+    return { name: host.name, note: 'Not answering', tone: 'bad', action: 'Retry' };
+  }
+  const lost = troubles.size;
+  if (lost) return { name: host.name, note: `${lost} of ${faceCount} faces not connected`, tone: 'bad', action: 'Retry' };
+  return { name: host.name, note: '', tone: 'ok' };
 }
 
 function renderLifecycle(snapshot, { stateChanged } = {}) {
-  // Progress belongs over the cube; Ready and Working need no surface of their own,
-  // because the terminals underneath are already the answer.
-  const showing = snapshot.state === 'waking' || snapshot.state === 'saving' || snapshot.state === 'attention';
-  wake.hidden = !showing;
-  if (showing) {
-    wakeDot.dataset.tone = snapshot.tone;
-    wakeLabel.textContent = snapshot.label;
-    wakeDetail.textContent = snapshot.detail;
-    wakeNote.textContent = snapshot.note || '';
-    wakeNote.hidden = !snapshot.note;
-    wakeElapsed.textContent = snapshot.elapsed ? `${snapshot.elapsed} elapsed` : '';
-    wakeElapsed.hidden = !snapshot.elapsed;
-    wakeAction.textContent = snapshot.action || '';
-    wakeAction.hidden = !snapshot.action;
-  }
-  updateBanners();
-  renderSavedHosts();
+  renderComputers();
   // The state, never the clock: a counter ticking into a live region would interrupt
   // terminal input once a second, which is worse than saying nothing.
   //
@@ -642,8 +633,6 @@ function cancelWake() {
   fleet.detach();
   lifecycle.update({ cancelled: true, preparing: false, faces: 0 });
   setConnectionState('unpaired');
-  // Focus stays on the row that started this, per plan section 9.
-  document.getElementById('connect-status').focus();
 }
 
 // Only an explicit request overrides a cancelled wake; returning to the tab does not.
@@ -695,8 +684,6 @@ function watchForHost(durationMs = WATCH_FOR_MS) {
   setTimeout(tick, 2000);
 }
 
-// Deliberately tiny. Attaching a computer is the interface's job, not something
-// typed at a prompt, so nothing administrative lives in here.
 function justHandedOff(origin) {
   try {
     const [last, at] = (sessionStorage.getItem(HANDOFF_KEY) || '').split('@');
@@ -723,17 +710,37 @@ async function refreshPairingCode() {
       return;
     }
     const link = pairingUrl(info.webOrigin, info.tsOrigin, info.token);
-    document.getElementById('host-qr-image').innerHTML = qrSvg(link);
-    document.getElementById('host-qr-direct').textContent = `${info.tsOrigin}/#token=${info.token}`;
+    $('host-qr-image').innerHTML = qrSvg(link);
+    $('host-qr-direct').textContent = `${info.tsOrigin}/#token=${info.token}`;
     hostQr.hidden = false;
   } catch {
     hostQr.hidden = true;
   }
 }
 
-// Every computer this browser knows, the current one marked. Switching is picking
-// one from the list, which is the only mental model the panel needs to teach.
-function renderSavedHosts() {
+// The status button and the list of computers, from the same facts, so they cannot
+// contradict each other. This runs once a second during a wake, so it must not take the
+// keyboard away from somebody who has tabbed into the list.
+function renderComputers() {
+  const now = connection();
+  status.classList.toggle('is-invite', Boolean(now.invite));
+  status.dataset.tone = now.tone || '';
+  $('connect-status-label').textContent = now.invite ? 'Attach a computer' : now.name;
+  $('connect-status-note').textContent = now.note || '';
+
+  const held = hostList.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  hostList.replaceChildren(...knownHosts().map((host) => hostRow(host, now)));
+  if (held) hostList.querySelector(`[data-key="${CSS.escape(held)}"]`)?.focus();
+
+  // Plan section 4: say the policy in plain language rather than leaving sleep to be
+  // discovered. No number, because the idle timeout lives in the runtime's
+  // lifecycleConfiguration and nothing reaches the browser to read it.
+  const cloud = activeHost().kind === 'agentcore' && !now.invite;
+  $('host-policy').textContent = cloud ? sleepPolicy() : '';
+  $('host-policy').hidden = !cloud;
+}
+
+function knownHosts() {
   const current = activeHost().origin;
   const hosts = listHosts();
   // Loopback on a custom port and the default entry are the same machine, so the list
@@ -742,125 +749,72 @@ function renderSavedHosts() {
   // without this the two loopback entries hide each other, whichever one is selected.
   const sameMachine = (host) => host.kind !== 'agentcore' && isLoopbackHost(host.origin);
   const currentIsSameMachine = hosts.some((host) => sameMachine(host) && host.origin === current);
-  const seen = hosts.filter((host) => {
-    if (!sameMachine(host) || host.origin === current) return true;
-    return !currentIsSameMachine;
-  });
-  connectSaved.replaceChildren(...seen.map((host) => {
-    const active = host.origin === current;
-    const cloud = host.kind === 'agentcore';
-    const item = document.createElement('li');
-    if (active) item.className = 'is-current';
+  return hosts.filter((host) => !sameMachine(host) || host.origin === current || !currentIsSameMachine);
+}
 
-    const use = document.createElement('button');
-    use.type = 'button';
-    use.setAttribute('aria-current', String(active));
-    // A cloud workspace reports a lifecycle state; a computer you own reports where it
-    // is. The cloud's origin is the local minter's port — showing it would be both
-    // meaningless and wrong, because that is not where the terminals are.
-    const life = cloud && active ? lifecycle.snapshot() : null;
-    const subtitle = cloud
-      ? (life?.state ? `<b>${escapeHtml(life.label)}</b> · ${escapeHtml(life.detail)}` : 'sleeps when idle')
-      : host.origin.replace(/^https?:\/\//, '');
-    const activity = cloud
-      ? describeActivity({ cloud: true, connection: active ? connectionState : 'idle', lastConnected: host.lastConnected })
-      : (active ? connectionLabel() : describeActivity({ cloud: false, connection: 'idle', lastConnected: host.lastConnected }));
-    use.innerHTML = `<i${life?.tone ? ` data-tone="${life.tone}"` : ''}></i>`
-      + `<span><strong>${host.name}</strong><small>${subtitle}</small>`
-      + `${life?.note ? `<small class="host-note">${escapeHtml(life.note)}</small>` : ''}</span>`
-      + `<em>${activity}</em>`;
-    use.addEventListener('click', () => {
-      clearCancel();
-      if (active) {
-        connectHost({ requested: true });
+function hostRow(host, now) {
+  const current = host.origin === activeHost().origin && !now.invite;
+  const cloud = host.kind === 'agentcore';
+  const item = document.createElement('li');
+  item.classList.toggle('is-current', current);
+
+  const use = rowButton(host, 'use');
+  use.setAttribute('aria-current', String(current));
+  // The cloud's origin is the minter's address. That is not where the terminals are, so
+  // the cloud says what it does instead of where it is.
+  const where = cloud ? 'Sleeps when idle' : host.origin.replace(/^https?:\/\//, '');
+  const detail = now.detail || [...new Set(troubles.values())].join(' ');
+  const last = describeActivity({ cloud, connection: 'idle', lastConnected: host.lastConnected });
+  use.innerHTML = `<i data-tone="${current ? now.tone : ''}"></i><span><strong></strong><small></small></span>`;
+  use.querySelector('strong').textContent = host.name;
+  const line = use.querySelector('small');
+  if (current) {
+    const word = document.createElement('b');
+    word.textContent = now.note || 'Connected';
+    line.append(word, ` ${detail || where}`);
+  } else {
+    line.textContent = last && last !== 'never started' ? `${where}, ${last}` : where;
+  }
+  use.addEventListener('click', () => {
+    clearCancel();
+    switchHost(host.origin);
+    connectHost({ requested: true });
+  });
+  item.append(use);
+
+  if (current && now.action) {
+    const act = rowButton(host, 'act');
+    act.className = 'outline';
+    act.textContent = now.action;
+    act.addEventListener('click', () => {
+      if (lifecycle.state === 'waking') {
+        cancelWake();
         return;
       }
-      switchHost(host.origin);
+      clearCancel();
+      fleet.retryNow();
       connectHost({ requested: true });
     });
-    item.append(use);
-
-    if (!host.builtIn) {
-      const drop = document.createElement('button');
-      drop.type = 'button';
-      drop.className = 'connect-remove';
-      drop.setAttribute('aria-label', `Forget ${host.name}`);
-      drop.textContent = '✕';
-      drop.addEventListener('click', () => {
-        removeHost(host.origin);
-        renderSavedHosts();
-      });
-      item.append(drop);
-    }
-    return item;
-  }));
-  // Plan section 4: say the policy in plain language rather than leaving sleep to be
-  // discovered. No number, because the idle timeout lives in the runtime's
-  // lifecycleConfiguration and nothing reaches the browser to read it.
-  const cloudActive = activeHost().kind === 'agentcore';
-  hostPolicy.textContent = cloudActive ? sleepPolicy() : '';
-  hostPolicy.hidden = !cloudActive;
-}
-
-// Lifecycle text can carry a message from the minter, and the row is built as markup.
-function escapeHtml(text) {
-  return String(text ?? '').replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);
-}
-
-function connectionLabel() {
-  return { connected: 'connected', connecting: 'connecting…', lost: 'reconnecting…', unpaired: 'select to connect' }[connectionState];
-}
-
-// The prism's shape is data: styles.css owns the transforms and each panel carries
-// only its own angle, so the same rules draw a square prism and a ten-face drum.
-function renderFaces() {
-  const count = FACETS.length;
-  rig.style.setProperty('--sides', String(FACETS.filter((facet) => !facet.cap).length));
-  // Null at six faces, and an unset property is what styles.css falls back on — so the
-  // square prism's caps keep the cube's exact square panel rather than a clip that
-  // happens to trace it.
-  setOrClear(rig, '--cap-size', capSize(count));
-  setOrClear(rig, '--cap-padding', capPadding(count));
-  rig.replaceChildren(...FACETS.map((facet) => {
-    const panel = document.createElement('article');
-    panel.className = `panel panel--${facet.cap ? 'cap' : 'side'}`;
-    panel.dataset.face = String(facet.face);
-    panel.style.setProperty('--panel-angle', `${facet.angle}deg`);
-    // Per panel, not per rig: the two caps look at the drum from opposite sides, so at
-    // an odd side count their polygons are mirror images rather than the same shape.
-    if (facet.cap) setOrClear(panel, '--cap-clip', capClipPath(count, facet.angle));
-    panel.setAttribute('aria-label', `${facet.name} terminal`);
-
-    const header = document.createElement('header');
-    header.innerHTML = `
-      <span><i></i><strong>${facet.name}</strong></span>
-    `;
-    const surface = document.createElement('div');
-    surface.className = 'terminal-surface';
-    // TerminalFleet.start() finds its host element by this id and no other way.
-    surface.id = `terminal-${facet.face}`;
-
-    panel.append(header, surface);
-    return panel;
-  }));
-}
-
-function renderPorts() {
-  portList.replaceChildren(...FACETS.map((facet) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'port-button';
-    button.dataset.face = String(facet.face);
-    button.dataset.index = String(facet.face + 1).padStart(2, '0');
-    button.setAttribute('aria-label', `Focus ${facet.name} terminal`);
-    button.setAttribute('aria-pressed', 'false');
-    button.innerHTML = `<span><strong>${facet.name}</strong></span>`;
-    button.addEventListener('click', () => {
-      if (space.focused === facet.face) space.release();
-      else space.focus(facet.face);
+    item.append(act);
+  } else if (!host.builtIn) {
+    const drop = rowButton(host, 'drop');
+    drop.className = 'quiet';
+    drop.textContent = 'Forget';
+    drop.setAttribute('aria-label', `Forget ${host.name}`);
+    drop.addEventListener('click', () => {
+      removeHost(host.origin);
+      renderComputers();
     });
-    return button;
-  }));
+    item.append(drop);
+  }
+  return item;
+}
+
+function rowButton(host, role) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.key = `${role} ${host.origin}`;
+  return button;
 }
 
 function storedFaceCount() {
@@ -899,15 +853,16 @@ function applyFaceCount(value, { persist = true } = {}) {
   const count = clampFaces(value);
   lifecycle.update({ faceCount: count });
   faceCountInput.value = String(count);
-  updateFaceCountValue(count);
+  showFaceCount(count);
   if (persist) rememberFaceCount(count);
   if (count === faceCount && FACETS.length === count) return;
 
   faceCount = count;
   setFaceCount(count);
   space.release();
-  renderFaces();
-  renderPorts();
+  troubles.clear();
+  view.build();
+  view.turn(space.rotation);
   rebuildTerminals();
 }
 
@@ -937,18 +892,28 @@ function rebuildTerminals() {
   fleet.start();
   fleet.setWindowActive(isPageActive());
   if (wasAttached) fleet.attach();
+  if (connectionState === 'demo') fleet.openDemo();
   lifecycle.update({ faces: 0 });
 }
 
-function setOrClear(element, property, value) {
-  if (value === null) element.style.removeProperty(property);
-  else element.style.setProperty(property, value);
+function showFaceCount(count) {
+  $('face-count-value').value = String(count);
 }
 
-function updateFaceCountValue(count) {
-  faceCountValue.value = String(count);
-  faceCountValue.textContent = faceCountValue.value;
-  faceCountInput.setAttribute('aria-valuetext', `${count} faces`);
+function showOpacity() {
+  const opacity = Number(opacityInput.value);
+  rig.style.setProperty('--face-opacity', opacity);
+  rig.classList.toggle('is-translucent', opacity < 1);
+  $('face-opacity-value').value = `${Math.round(opacity * 100)}%`;
+}
+
+function showMomentum() {
+  const seconds = Math.round(space.settleSeconds);
+  const minutes = Math.floor(seconds / 60);
+  const text = seconds < 1 ? 'under 1 sec' : minutes ? `${minutes} min${seconds % 60 ? ` ${seconds % 60} sec` : ''}` : `${seconds} sec`;
+  $('momentum-duration-value').value = text;
+  momentumInput.setAttribute('aria-valuetext', text);
+  momentumInput.disabled = !space.zeroGravity;
 }
 
 async function refreshCameras() {
@@ -965,37 +930,6 @@ async function refreshCameras() {
   }
 }
 
-function updatePortState(face) {
-  portList.querySelectorAll('.port-button').forEach((button) => {
-    const active = Number(button.dataset.face) === face;
-    button.classList.toggle('is-active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
-}
-
-function updateOpacity() {
-  const opacity = Number(opacityInput.value);
-  const translucent = opacity < 1;
-  rig.style.setProperty('--face-opacity', opacity);
-  rig.classList.toggle('is-translucent', translucent);
-  opacityValue.value = `${Math.round(opacity * 100)}%`;
-  opacityValue.textContent = opacityValue.value;
-}
-
-function updateMomentum() {
-  const seconds = momentumDuration(momentumInput.value);
-  space.setMomentumDuration(seconds);
-  updateMomentumValue(seconds);
-}
-
-function updateMomentumValue(seconds) {
-  const rounded = Math.round(seconds);
-  const minutes = Math.floor(rounded / 60);
-  momentumValue.value = seconds < 1 ? '<1 sec' : minutes ? `${minutes} min${rounded % 60 ? ` ${rounded % 60} sec` : ''}` : `${rounded} sec`;
-  momentumValue.textContent = momentumValue.value;
-  momentumInput.setAttribute('aria-valuetext', momentumValue.value);
-}
-
 // The hint names the gesture the first few times a hand is seen, then the glow alone
 // says it. Storage can be missing or refuse; then the hint just keeps showing.
 function showSwipeHint() {
@@ -1004,5 +938,5 @@ function showSwipeHint() {
     shown = Number(localStorage.getItem(SWIPE_HINT_KEY)) || 0;
     localStorage.setItem(SWIPE_HINT_KEY, String(shown + 1));
   } catch {}
-  swipeHint.hidden = shown >= SWIPE_HINT_TIMES;
+  $('swipe-hint').hidden = shown >= SWIPE_HINT_TIMES;
 }

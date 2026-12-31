@@ -1,11 +1,8 @@
-// The cube is a prism: N-2 side panels evenly spaced around the vertical axis, plus a
-// Crown and a Keel cap. At six faces that is a square prism, which is the cube the
-// product shipped with, down to the names and orbit angles below.
+// The cube is a prism: N-2 side panels evenly spaced around the vertical axis, plus a top
+// and a bottom cap. At six faces that is a square prism, which is a cube.
 //
-// Faces carried a code as well — F-00, A-01 — rendered under the name on the panel and in
-// the face rail. It was a placeholder: the element holding it is where the Herdr session
-// label goes once a face attaches, so the code was only ever what the face said when there
-// was nothing true to say about it. It said the face index twice.
+// A face is called by its number, because everything else already does: its Herdr tab is
+// "Face 3", its cloud shell is `face-3`, and `coding-cloud --face 3` opens it.
 
 import {
   clampFaceCount,
@@ -20,34 +17,18 @@ export {
   MIN_FACE_COUNT as MIN_FACES,
 } from './face-count.js';
 
-const terminalTheme = {
-  background: 'transparent',
-  foreground: '#e7edf5',
-  cursor: '#64c7e8',
-};
-
-// Crown and Keel hold face indices 4 and 5 at every count, so widening the prism never
+// The caps hold face indices 4 and 5 at every count, so widening the prism never
 // renames a face or moves an agent onto a different panel — the sides that appear take
 // the unused indices at the end. Face index f is always shell `face-${f + 1}`.
 const CAPS = [
-  { face: 4, name: 'Crown', view: { x: -96, y: 0 }, angle: 90 },
-  { face: 5, name: 'Keel', view: { x: 82, y: 0 }, angle: -90 },
+  { face: 4, name: 'Face 5', place: 'top', view: { x: -90, y: 0 }, angle: 90 },
+  { face: 5, name: 'Face 6', place: 'bottom', view: { x: 90, y: 0 }, angle: -90 },
 ];
 
-// The sides in the order they sit around the drum, clockwise from the bow. With four
-// sides the ring step is 90deg and this list reproduces the shipped cube exactly:
-// Fore 0deg, Starboard 90deg, Aft 180deg, Port -90deg. Beyond four the metaphor stops
-// being a compass, so the extra sides are named for parts of a hull instead.
-const SIDES = [
-  { face: 0, name: 'Fore' },
-  { face: 2, name: 'Starboard' },
-  { face: 1, name: 'Aft' },
-  { face: 3, name: 'Port' },
-  { face: 6, name: 'Beam' },
-  { face: 7, name: 'Quarter' },
-  { face: 8, name: 'Waist' },
-  { face: 9, name: 'Transom' },
-];
+// The sides in the order they sit around the drum, clockwise from the front: with four of
+// them that is front, right, back, left, which is why face 3 comes before face 2.
+const SIDES = [0, 2, 1, 3, 6, 7, 8, 9];
+const FOUR_SIDES = ['front', 'right', 'back', 'left'];
 
 // Out of range is clamped, never fatal: this value reaches us from a slider, from
 // localStorage and from the gateway, and any of them can be stale or hand-edited.
@@ -60,13 +41,21 @@ export function buildFacets(count = DEFAULT_FACE_COUNT) {
   const sides = faces - CAPS.length;
   const step = 360 / sides;
   return [
-    ...SIDES.slice(0, sides).map((side, ring) => {
+    ...SIDES.slice(0, sides).map((face, ring) => {
       const angle = normalizeAngle(ring * step);
-      // Looking at a panel rotated by angle means turning the rig back by the same
-      // amount, which is how Starboard at 90deg has always been viewed from -90deg.
-      return { ...side, theme: terminalTheme, cap: false, ring, angle, view: { x: -8, y: normalizeAngle(-angle) } };
+      return {
+        face,
+        name: `Face ${face + 1}`,
+        place: sides === 4 ? FOUR_SIDES[ring] : `side ${ring + 1} of ${sides}`,
+        cap: false,
+        ring,
+        angle,
+        // Looking at a panel rotated by angle means turning the rig back by the same
+        // amount. Square on, with no tilt: a face in use is read, not admired.
+        view: { x: 0, y: normalizeAngle(-angle) },
+      };
     }),
-    ...CAPS.map((cap) => ({ ...cap, theme: terminalTheme, cap: true })),
+    ...CAPS.map((cap) => ({ ...cap, cap: true })),
   ].sort((a, b) => a.face - b.face);
 }
 
@@ -133,41 +122,52 @@ export function capClipPath(count, angle) {
 
 // The face a swipe brings in, as on a touchscreen: the content follows the hand, so a
 // swipe left slides in the side to the right (one step clockwise round the ring) and a
-// swipe down pulls the Crown in from above. A cap has no ring position of its own, so it
+// swipe down pulls the top in from above. A cap has no ring position of its own, so it
 // answers for `side`, the side it was entered from: the opposite swipe goes back there,
 // and a sideways one moves on round the ring as if the cap were not there.
 export function neighbourFace(face, direction, side = face, facets = FACETS) {
   const from = facets.find((facet) => facet.face === face);
   if (!from) return null;
-  const crown = facets.find((facet) => facet.cap && facet.angle > 0);
-  const keel = facets.find((facet) => facet.cap && facet.angle < 0);
+  const top = facets.find((facet) => facet.cap && facet.angle > 0);
+  const bottom = facets.find((facet) => facet.cap && facet.angle < 0);
   const sides = facets.filter((facet) => !facet.cap);
   const base = from.cap ? sides.find((facet) => facet.face === side) || sides.find((facet) => facet.ring === 0) : from;
   const step = { left: 1, right: -1 }[direction];
   if (step) return sides.find((facet) => facet.ring === (base.ring + step + sides.length) % sides.length).face;
-  if (direction === 'down') return from === keel ? base.face : from === crown ? null : crown.face;
-  if (direction === 'up') return from === crown ? base.face : from === keel ? null : keel.face;
+  if (direction === 'down') return from === bottom ? base.face : from === top ? null : top.face;
+  if (direction === 'up') return from === top ? base.face : from === bottom ? null : bottom.face;
   return null;
 }
 
-// The face nearest the viewer under the rig's rotateX(rx) rotateY(ry), as styles.css
-// applies it. A side's outward normal is rotateY(angle) of +z and a cap's rotateX(angle)
-// of +z; only the rotated normal's z, which points at the viewer, matters.
-export function frontFace(rotation, facets = FACETS) {
+// Which way a face points once the rig has turned, under the rotateX(rx) rotateY(ry) that
+// styles.css applies: x is right, y is down and z is towards the viewer.
+function normal(facet, rotation) {
   const rx = radians(rotation.x);
   const ry = radians(rotation.y);
-  let best = null;
-  let bestZ = -Infinity;
-  for (const facet of facets) {
-    const a = radians(facet.angle);
-    const [nx, ny, nz] = facet.cap ? [0, -Math.sin(a), Math.cos(a)] : [Math.sin(a), 0, Math.cos(a)];
-    const z = Math.sin(rx) * ny + Math.cos(rx) * (Math.cos(ry) * nz - Math.sin(ry) * nx);
-    if (z > bestZ) {
-      bestZ = z;
-      best = facet.face;
-    }
-  }
-  return best;
+  const a = radians(facet.angle);
+  const [nx, ny, nz] = facet.cap ? [0, -Math.sin(a), Math.cos(a)] : [Math.sin(a), 0, Math.cos(a)];
+  const depth = Math.cos(ry) * nz - Math.sin(ry) * nx;
+  return {
+    x: Math.cos(ry) * nx + Math.sin(ry) * nz,
+    y: Math.cos(rx) * ny - Math.sin(rx) * depth,
+    z: Math.sin(rx) * ny + Math.cos(rx) * depth,
+  };
+}
+
+/** The face nearest the viewer. */
+export function frontFace(rotation, facets = FACETS) {
+  return facets.reduce((best, facet) => {
+    const { z } = normal(facet, rotation);
+    return z > best.z ? { z, face: facet.face } : best;
+  }, { z: -Infinity, face: null }).face;
+}
+
+// How much light a face catches, 0 to 1, from a lamp above, left of and in front of the
+// cube. It is the light in the icon: the top brightest, the left in between, the right in
+// shade. The lamp stays put, so turning the cube is what changes a face's colour.
+export function faceLight(facet, rotation) {
+  const { x, y, z } = normal(facet, rotation);
+  return Math.max(0, Math.min(1, (-0.45 * x - 0.8 * y + 0.4 * z + 0.25) / 1.15));
 }
 
 function radians(degrees) {
