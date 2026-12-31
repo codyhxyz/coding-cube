@@ -1,7 +1,3 @@
-/* A solid green cube in a quiet room. The cube is the only thing with weight: it is lit,
-   it casts a shadow, and everything else is type on the wall. Stepping into a face dims
-   the room, because reading a dark terminal against a bright wall is hard on the eyes. */
-
 @font-face {
   font-family: Rubik;
   src: url("/fonts/rubik.woff2") format("woff2");
@@ -9,41 +5,29 @@
   font-display: swap;
 }
 
-/* Registered so they can be animated one at a time: a turn and a step closer are separate
-   movements. Not inherited, because they change on every frame and there are six
-   terminals' worth of elements below the rig that do not care. */
-@property --rx { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-@property --ry { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-@property --size { syntax: "<number>"; inherits: false; initial-value: 1; }
-@property --push { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --lit { syntax: "<number>"; inherits: false; initial-value: 0.5; }
-
 :root {
-  /* Follows the system, and body.is-focused turns the lights down either way. */
-  color-scheme: light dark;
-  --room: light-dark(#d6e3db, #10241b);
-  --ink: light-dark(#0c2318, #e4f0e9);
-  --ink-soft: light-dark(#43604f, #97b2a4);
-  --sheet: light-dark(#f3f8f5, #183327);
-  --well: light-dark(#e0eae4, #0f231a);
-  --line: light-dark(#adc2b6, #35594a);
-  --solid: light-dark(#17603c, #4fd89a);
-  --on-solid: light-dark(#ffffff, #06170e);
-  --bad: light-dark(#a8321d, #ff9a84);
-  --busy: light-dark(#8a5a00, #f0c76a);
-
-  /* The cube itself does not change with the room. These are the icon's greens. */
-  --face-lit: #38986b;
-  --face-shade: #11492e;
-  --glass: #070b12;
-  --live: #4fd89a;
+  color-scheme: dark;
+  --room: oklch(0.1 0.012 255);
+  --ink: oklch(0.95 0.006 255);
+  --ink-soft: oklch(0.75 0.018 255);
+  --sheet: oklch(0.185 0.016 255);
+  --well: oklch(0.245 0.018 255);
+  --line: oklch(0.36 0.02 255);
+  --solid: #4fd89a;
+  --on-solid: #06170e;
+  --bad: #ff9a84;
+  --busy: #f0c76a;
 
   --bar: calc(56px + env(safe-area-inset-top));
-  /* A face at full size. The cube is laid out this big and drawn smaller until you step
-     into a face, which is then exactly 1:1: crisp text, and a click lands on its cell. */
-  --cube: round(down, min(100svh - var(--bar) - 28px, 100vw - 440px, 920px), 2px);
-  --rest: 0.64;
   --key-row-h: 52px;
+
+  /* The cube. */
+  --cube: min(60vmin, 580px);
+  --half: calc(var(--cube) / 2);
+  --rx: -22deg;
+  --ry: 34deg;
+  --scale: 1;
+  --face-opacity: 1;
 
   font-family: Rubik, ui-sans-serif, system-ui, sans-serif;
   font-size: 16px;
@@ -58,9 +42,7 @@ body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body {
   background: var(--room);
   color: var(--ink);
-  transition: background-color 420ms ease, color 420ms ease;
 }
-body.is-focused { color-scheme: dark; }
 body.is-dragging { cursor: grabbing; }
 
 h1, h2, h3, p, dl, dd, figure { margin: 0; }
@@ -148,189 +130,162 @@ a { color: inherit; text-underline-offset: 3px; }
   position: fixed;
   left: max(24px, env(safe-area-inset-left));
   bottom: 28px;
-  width: min(270px, calc((100vw - var(--cube)) / 2 + 30px));
-  visibility: hidden;
-  opacity: 0;
+  width: 250px;
+  display: none;
   pointer-events: none;
-  transition: opacity 260ms ease, visibility 0s 260ms;
 }
-.is-demo:not(.is-focused) .intro { visibility: visible; opacity: 1; transition-delay: 0s; }
+.is-demo:not(:has(.panel.is-focused)) .intro { display: block; }
 .intro h1 {
-  font-size: 1.75rem;
+  font-size: 1.5rem;
   font-weight: 600;
-  line-height: 1.12;
-  letter-spacing: -0.025em;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
   text-wrap: balance;
 }
-.intro p { margin-top: 10px; color: var(--ink-soft); text-wrap: pretty; }
+.intro p { margin-top: 8px; color: var(--ink-soft); font-size: 0.9375rem; text-wrap: pretty; }
 
-/* ---- The cube, unfolded ---- */
+/* ---- The list of faces ---- */
 
-.net {
-  /* A ten-face drum unfolds twice as wide as a cube, into the same corner. */
-  --cell: min(var(--cell-max, 36px), 200px / var(--sides, 4));
+.dock {
   position: fixed;
-  right: max(24px, env(safe-area-inset-right));
-  bottom: 28px;
-  display: grid;
-  grid-template: repeat(3, var(--cell)) / repeat(var(--sides, 4), var(--cell));
-  gap: 3px;
+  top: calc(50% + 28px);
+  right: max(14px, env(safe-area-inset-right));
+  transform: translateY(-50%);
 }
-.net button {
-  position: relative;
-  padding: 0;
-  border: 3px solid var(--face-shade);
-  border-radius: 3px;
-  background: var(--face-shade);
-  color: #fff;
+.dock nav { display: grid; gap: 2px; }
+.port-button {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-soft);
   font-size: 0.9375rem;
-  font-weight: 600;
-  transition: border-color 160ms ease, background-color 160ms ease;
+  text-align: left;
 }
-/* The face in front shows its glass; the one in use is lit all the way round. */
-.net .is-front { background: var(--glass); }
-.net [aria-pressed="true"] { border-color: var(--live); background: var(--glass); }
+.port-button::before { content: attr(data-index); min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; opacity: 0.7; }
+.port-button strong { font-weight: 500; }
 @media (hover: hover) {
-  .net button:hover { border-color: var(--face-lit); }
+  .port-button:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); color: var(--ink); }
 }
-/* Printing right now: the cursor from the icon. */
-.net button::after {
-  content: "";
-  position: absolute;
-  right: 2px;
-  bottom: 2px;
-  width: 6px;
-  height: 9px;
-  background: var(--live);
-  opacity: 0;
-  transition: opacity 300ms ease;
-}
-.net .is-live::after { opacity: 1; transition-duration: 0s; }
-.net .is-lost { color: #a9bdb2; text-decoration: line-through; }
+.port-button.is-active { background: var(--solid); color: var(--on-solid); }
 
-/* ---- The room and the cube ---- */
+/* ---- The cube ---- */
+
+/* Its own colours. Restyling the interface must not repaint the cube. */
+.viewport {
+  --ink: oklch(0.94 0.008 255);
+  --muted: oklch(0.69 0.02 255);
+  --line: oklch(0.3 0.018 255);
+  --line-strong: oklch(0.44 0.025 255);
+  --signal: oklch(0.77 0.14 155);
+}
+
+.shader-field { position: fixed; inset: 0; width: 100%; height: 100%; }
 
 .viewport {
   position: fixed;
-  inset: var(--bar) 0 0;
+  inset: calc(56px + env(safe-area-inset-top)) 0 0;
   display: grid;
   place-items: center;
   perspective: 3400px;
-  perspective-origin: 50% 50%;
+  perspective-origin: 50% 49%;
   touch-action: none;
 }
-.viewport > .rig,
-.viewport > .shadow { grid-area: 1 / 1; }
 
 /* A prism, not a cube: --sides side panels around the vertical axis plus two caps.
-   Four sides is a cube, and every number below resolves to exactly a cube at four. */
-.rig,
-.shadow {
-  /* Overridden by cube-view.js as the face count changes; four is six faces. */
-  --sides: 4;
-  /* Panels stay one --cube wide at every count, so the apothem is what pushes them out. A
-     regular polygon of side W has apothem W / (2 * tan(180deg / S)), which is what makes
-     neighbouring panels meet edge to edge instead of gapping or overlapping. */
-  --apothem: calc(var(--cube) / (2 * tan(180deg / var(--sides))));
-  --half: calc(var(--cube) / 2);
-  /* Scales a wider drum back to the cube's circumradius. Exactly 1 at four sides. */
-  --drum-fit: calc(sin(180deg / var(--sides)) / sin(45deg));
-}
-
+   Four sides is the square prism the product shipped with, and every number below is
+   written so that at four sides it resolves to exactly what the cube always used. */
 .rig {
-  --scale: 1;
-  --face-opacity: 1;
-  --size: calc(var(--rest) * var(--drum-fit) * var(--scale));
+  /* Overridden by main.js as the face count changes; four is six faces. */
+  --sides: 4;
+  /* Panels stay one --cube wide at every count, so the apothem is what pushes them
+     out. A regular polygon of side W has apothem W / (2 * tan(180deg / S)), which is
+     what makes neighbouring panels meet edge to edge instead of gapping or
+     overlapping. At four sides tan(45deg) is 1, so this is --half: today's cube. */
+  --apothem: calc(var(--cube) / (2 * tan(180deg / var(--sides))));
+  /* See drumScale() in facets.js. sin(180deg / 4) and sin(45deg) are the same value,
+     so at six faces the fit is exactly 1 and --zoom below is the zoom on its own. */
+  --drum-fit: calc(sin(180deg / var(--sides)) / sin(45deg));
+  /* Fitting the drum and zooming it are two scales of one solid, so they multiply into
+     a single 3D scale. Either of them in 2D would leave z behind, and a solid scaled in
+     x and y but not z is a different solid: the panels facing x keep their width while
+     the ones facing z stretch, so panels that are one square stop sharing a width. It
+     is also what lets focus() divide by the fit and get the same read at every count. */
+  --zoom: calc(var(--drum-fit) * var(--scale));
   position: relative;
   width: var(--cube);
   height: var(--cube);
-  /* One 3D scale, never a 2D one: a solid scaled in x and y but not z is a different
-     solid, and its panels stop sharing a width. */
-  transform: translateZ(calc(-1 * var(--push))) rotateX(var(--rx)) rotateY(var(--ry)) scale3d(var(--size), var(--size), var(--size));
+  transform: rotateX(var(--rx)) rotateY(var(--ry)) scale3d(var(--zoom), var(--zoom), var(--zoom));
   transform-style: preserve-3d;
-  transition: --size 380ms cubic-bezier(0.2, 0.9, 0.2, 1), --push 380ms cubic-bezier(0.2, 0.9, 0.2, 1);
+  transition: filter 180ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 .rig.is-moving { will-change: transform; }
-.rig.is-turning {
-  transition:
-    --rx 420ms cubic-bezier(0.2, 0.9, 0.2, 1),
-    --ry 420ms cubic-bezier(0.2, 0.9, 0.2, 1),
-    --size 420ms cubic-bezier(0.2, 0.9, 0.2, 1),
-    --push 420ms cubic-bezier(0.2, 0.9, 0.2, 1);
-}
-/* Pushed back by its own depth, the face in use lies in the plane of the screen, where
-   perspective neither grows nor shrinks it. */
-.rig.is-focused { --size: 1; --push: var(--apothem); }
-.rig.is-focused:has(.panel--cap.is-focused) { --push: var(--half); }
 
 .panel {
-  --rim: calc(var(--cube) * 0.028);
-  /* Solid all the way to the edge: no radius, so the faces meet, and an outline in the
-     same colour closes the hairline the browser leaves where they do. */
-  --shell: color-mix(in oklab, var(--face-lit) calc(var(--lit) * 100%), var(--face-shade));
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-rows: calc(var(--rim) * 2.1) minmax(0, 1fr);
-  padding: 0 var(--rim) var(--rim);
+  grid-template-rows: 36px 1fr;
+  gap: 8px;
+  padding: 9px;
   /* No overflow: hidden. On a preserve-3d element Chrome flattens it, and the flattened
      face stops being hit-testable: a click on a focused face landed on the viewport and
-     released it. A face is a whole Herdr window, driven by clicks, so they must arrive. */
-  background: color-mix(in srgb, var(--shell) calc(var(--face-opacity) * 100%), transparent);
-  outline: 1px solid color-mix(in srgb, var(--shell) calc(var(--face-opacity) * 100%), transparent);
-  outline-offset: -0.5px;
+     released it (measured, on the live site too). A face is a whole Herdr window now,
+     driven by clicks on its tabs, sidebar and panes, so the click has to arrive. Nothing
+     inside overflows the padding; only the 8px corners were ever clipped. */
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: oklch(0.16 0.016 255 / var(--face-opacity));
   backface-visibility: hidden;
-}
-.is-turning .panel { transition: --lit 420ms ease; }
-.rig.is-translucent .panel { backface-visibility: visible; }
-
-/* Each panel carries only its own angle; the shape of the prism lives here. */
-.panel--side { transform: rotateY(var(--panel-angle, 0deg)) translateZ(var(--apothem)); }
-/* A square is the right lid for a cube and the wrong one for every wider drum, where its
-   corners hang outside the flats they land on. Past four sides cube-view.js sets the three
-   variables below, from facets.js, and the cap becomes the drum's own cross-section. */
-.panel--cap {
-  inset: calc((var(--cube) - var(--cap-size, var(--cube))) / 2);
-  padding: var(--cap-padding, 0px) calc(var(--rim) + var(--cap-padding, 0px)) calc(var(--rim) + var(--cap-padding, 0px));
-  clip-path: var(--cap-clip, none);
-  transform: rotateX(var(--panel-angle, 90deg)) translateZ(var(--half));
+  transform-style: preserve-3d;
 }
 
 .panel header {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
   min-width: 0;
-  color: #fff;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font: 650 0.68rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
-.panel header strong { font-size: calc(var(--rim) * 1.5); font-weight: 700; line-height: 1; }
-.trouble { font-size: calc(var(--rim) * 0.85); font-weight: 500; }
-.step-back {
-  visibility: hidden;
-  margin-left: auto;
-  padding: 3px 9px;
-  border: 0;
-  border-radius: 6px;
-  background: rgb(0 0 0 / 0.3);
-  color: #fff;
-  font-size: 0.8125rem;
-  font-weight: 500;
-}
-.step-back kbd { margin-left: 4px; font: inherit; opacity: 0.8; }
-.panel.is-focused .step-back { visibility: visible; }
-@media (hover: hover) {
-  .step-back:hover { background: rgb(0 0 0 / 0.5); }
+
+.panel header span { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.panel header strong,
+.panel header i { flex: none; }
+.panel header i {
+  display: inline-block;
+  width: 6px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--muted);
 }
 
 .terminal-surface {
   position: relative;
+  z-index: 1;
   min-width: 0;
   min-height: 0;
-  padding: 10px 4px 6px 12px;
+  padding: 8px;
   overflow: hidden;
-  border-radius: calc(var(--rim) * 0.4);
-  background: color-mix(in srgb, var(--glass) calc(var(--face-opacity) * 100%), transparent);
+  border: 1px solid oklch(0.24 0.014 255);
+  border-radius: 5px;
+  background: oklch(0.085 0.008 255 / calc(var(--face-opacity) * 0.97));
   pointer-events: none;
+}
+
+.panel.is-focused {
+  border-color: var(--signal);
+  outline: 2px solid oklch(0.77 0.14 155 / 0.3);
+  outline-offset: 3px;
 }
 .panel.is-focused .terminal-surface { pointer-events: auto; }
 /* Let touch pan the scrollback on the focused face; the cube keeps the rest. */
@@ -338,30 +293,33 @@ a { color: inherit; text-underline-offset: 3px; }
 .panel.is-focused .terminal-surface .xterm,
 .panel.is-focused .terminal-surface .xterm-screen,
 .panel.is-focused .terminal-surface .xterm-viewport { touch-action: pan-y; }
+/* No empty state: every face runs a real terminal whether or not a computer
+   is attached, so nothing is painted over the top of them. */
+.rig.is-translucent .panel { backface-visibility: visible; }
 
-.xterm { width: 100%; user-select: text; }
+/* Each panel carries only its own angle; the shape of the prism lives here. At four
+   sides the sides resolve to 0deg, 90deg, 180deg and -90deg at --half — the six
+   transforms this rule replaced, value for value. */
+.panel--side { transform: rotateY(var(--panel-angle, 0deg)) translateZ(var(--apothem)); }
+/* A square panel is the right lid for a square prism and the wrong one for every wider
+   drum, where its corners hang outside the flats they land on. Past four sides main.js
+   sets all three variables below — see capSize(), capPadding() and capClipPath() in
+   facets.js — and the cap becomes the drum's own cross-section. At four sides it sets
+   none of them, so this resolves to inset 0 with no clip and the panel's own 9px
+   padding: the cube's top face, untouched down to its border radius. Prism height
+   never depends on the count, so the caps stay at --half either way. */
+.panel--cap {
+  inset: calc((var(--cube) - var(--cap-size, var(--cube))) / 2);
+  padding: calc(9px + var(--cap-padding, 0px));
+  clip-path: var(--cap-clip, none);
+  transform: rotateX(var(--panel-angle, 90deg)) translateZ(var(--half));
+}
+
 .xterm,
 .xterm-screen,
 .xterm-viewport { height: 100%; }
+.xterm { width: 100%; user-select: text; }
 .xterm .xterm-viewport { scrollbar-width: thin; }
-/* xterm paints these black, over the glass the face already has. */
-.xterm .xterm-viewport,
-.xterm .xterm-scrollable-element { background-color: transparent !important; }
-
-/* The floor under the cube. It turns with the cube but does not tip with it. */
-.shadow {
-  --fit: calc(var(--rest) * var(--drum-fit));
-  width: calc(2 * var(--apothem));
-  height: calc(2 * var(--apothem));
-  border-radius: calc((var(--sides) - 4) * 8%);
-  background: light-dark(#0b3a24, #04100a);
-  opacity: 0.4;
-  filter: blur(calc(var(--cube) * 0.045));
-  transform: rotateX(-22deg) translateY(calc(var(--half) * var(--rest) * 1.12)) rotateY(var(--ry)) rotateX(90deg) scale(var(--fit));
-  pointer-events: none;
-  transition: opacity 300ms ease;
-}
-.is-focused .shadow { opacity: 0; }
 
 /* ---- Sheets ---- */
 
@@ -377,7 +335,7 @@ a { color: inherit; text-underline-offset: 3px; }
   border-radius: 16px;
   background: var(--sheet);
   color: var(--ink);
-  box-shadow: 0 18px 50px -12px rgb(4 30 17 / 0.45);
+  box-shadow: 0 18px 50px -12px rgb(0 0 0 / 0.6);
   font-size: 0.9375rem;
 }
 .sheet > header { display: flex; align-items: center; justify-content: space-between; margin: -4px -8px 10px 0; }
@@ -428,8 +386,7 @@ a { color: inherit; text-underline-offset: 3px; }
   padding: 9px 12px;
   overflow-x: auto;
   border-radius: 9px;
-  background: var(--glass);
-  color: #e3ece6;
+  background: var(--room);
   white-space: nowrap;
   scrollbar-width: none;
   user-select: all;
@@ -467,7 +424,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
 .toggle input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--solid); }
 .toggle select { max-width: 200px; }
 .air-swipe-settings[hidden] { display: none; }
-#air-swipe-video { display: none; width: 100%; margin-top: 14px; border-radius: 10px; background: var(--glass); transform: scaleX(-1); }
+#air-swipe-video { display: none; width: 100%; margin-top: 14px; border-radius: 10px; background: var(--room); transform: scaleX(-1); }
 .has-air-swipe #air-swipe-video { display: block; }
 
 .controls { display: grid; gap: 6px; }
@@ -533,15 +490,48 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
 }
 .on-coarse { display: none; }
 
-/* ---- Narrow windows: the net and the words move under the cube ---- */
+/* ---- Small screens ---- */
 
-@media (max-width: 900px) and (min-height: 521px) {
-  :root { --cube: round(down, min(100vw - 16px, 100svh - var(--bar) - 168px, 720px), 2px); }
-  .viewport { bottom: 156px; }
-  .intro { bottom: max(20px, env(safe-area-inset-bottom)); width: calc(100vw - 48px - 4 * 34px - 24px); }
-  .intro h1 { font-size: 1.25rem; }
-  .intro p { margin-top: 6px; font-size: 0.875rem; }
-  .net { --cell-max: 34px; bottom: max(20px, env(safe-area-inset-bottom)); }
+/* Too narrow for words beside the cube, so they go in one line above it, and the list
+   gets a surface of its own where the cube turns behind it. */
+@media (min-width: 761px) and (max-width: 1000px) and (min-height: 521px) {
+  .intro { left: 0; right: 0; top: var(--bar); bottom: auto; width: auto; text-align: center; }
+  .intro h1 { display: none; }
+  .dock { padding: 4px; border-radius: 13px; background: var(--sheet); }
+}
+
+@media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
+  /* svh, not dvh: the dynamic unit tracks the browser chrome collapsing as you
+     scroll, which resized the cube mid-gesture. The small viewport is the one
+     height that is always actually visible, so the cube holds its shape. */
+  :root { --cube: min(77vw, calc(100svh - 156px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 500px); }
+  .viewport { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .is-terminal-focused .viewport { bottom: calc(var(--kb-inset, 0px) + var(--key-row-h)); }
+  /* Shrink the cube to whatever the keyboard leaves; the focused face is already
+     frontal, so it reads as a flat terminal above the keys. */
+  body.is-keyboard {
+    --cube: min(88vw, calc(var(--vvh, 100dvh) - 56px - env(safe-area-inset-top) - var(--key-row-h) - 24px));
+  }
+
+  /* The faces become one row along the bottom edge. */
+  .dock {
+    inset: auto 0 max(12px, env(safe-area-inset-bottom));
+    padding: 0 max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+    overflow-x: auto;
+    transform: none;
+    scrollbar-width: none;
+  }
+  .dock nav { display: flex; width: max-content; margin: 0 auto; }
+  /* Names alone, so six of them fit across a phone. */
+  .port-button { min-height: 44px; padding: 11px 10px; }
+  .port-button::before { content: none; }
+  .intro { left: 20px; bottom: calc(72px + env(safe-area-inset-bottom)); width: 180px; }
+}
+
+@media (max-width: 760px) {
+  .intro { right: 20px; width: auto; text-align: center; }
+  .intro h1 { font-size: 1.125rem; }
+  .intro p { margin-top: 2px; font-size: 0.875rem; }
 }
 
 @media (max-width: 520px) {
@@ -550,8 +540,6 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   .solid, .outline, .quiet, .status { min-height: 44px; padding: 0 12px; }
   .status.is-invite { min-height: 38px; }
   .status small { max-width: 9ch; }
-  .intro { left: 16px; width: calc(100vw - 32px - 4 * 34px - 20px); }
-  .net { right: 16px; }
   /* A phone-height form is easier to reach from the bottom edge. */
   .sheet {
     inset: auto 0 0;
@@ -562,31 +550,8 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   }
 }
 
-/* A phone on its side has width to spare and no height, so it keeps the wide layout. */
-@media (max-height: 520px) {
-  :root {
-    --bar: calc(44px + env(safe-area-inset-top));
-    --cube: round(down, min(100svh - var(--bar) - 12px, 100vw - 400px), 2px);
-  }
-  .viewport { bottom: 0; }
-  .intro { bottom: 16px; width: 170px; }
-  .intro h1 { font-size: 1.125rem; }
-  .intro p { font-size: 0.8125rem; }
-  .net { --cell-max: 32px; bottom: 16px; }
-}
-
-/* Sized for the key row from the start, so stepping into a face does not resize it. */
-@media (max-height: 520px) and (pointer: coarse) {
-  :root {
-    --cube: round(down, min(100svh - var(--bar) - var(--key-row-h) - 8px, 100vw - 400px), 2px);
-    --rest: 0.74;
-  }
-}
-
 @media (max-width: 360px) {
   .topbar { padding-left: 12px; padding-right: 2px; }
-  .intro { left: 12px; }
-  .net { right: 12px; }
   .brand { font-size: 0.9375rem; }
   .topbar .quiet, .status { padding: 0 9px; font-size: 0.8125rem; }
 }
@@ -595,15 +560,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   .on-fine,
   .install { display: none; }
   .on-coarse { display: block; }
-  .is-focused .net { display: none; }
-  .is-focused .viewport { bottom: calc(var(--kb-inset, 0px) + var(--key-row-h)); }
-  /* The key row has the way out, in reach of a thumb. */
-  .step-back { display: none; }
-  /* Shrink the cube to whatever the keyboard leaves, so the face being typed into fits
-     above the keys. */
-  body.is-keyboard {
-    --cube: round(down, min(100vw - 16px, var(--vvh, 100dvh) - var(--bar) - var(--key-row-h) - 12px), 2px);
-  }
+  .is-terminal-focused .dock { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

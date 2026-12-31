@@ -12,22 +12,22 @@ import {
   removeHost,
   setActiveHost,
 } from './connection.js';
-import { createCubeView } from './cube-view.js';
-import { clampFaces, DEFAULT_FACES, FACETS, frontFace, MAX_FACES, MIN_FACES, neighbourFace, setFaceCount } from './facets.js';
+import { capClipPath, capPadding, capSize, clampFaces, DEFAULT_FACES, FACETS, frontFace, MAX_FACES, MIN_FACES, neighbourFace, setFaceCount } from './facets.js';
 import { trackKeyboardInset } from './keyboard-inset.js';
 import { createKeyRow } from './key-row.js';
 import { demoCommands } from './local-shell.js';
 import { qrSvg } from './qr.js';
-import { momentumDuration, momentumSliderValue, SpaceController } from './space.js';
+import { startShader } from './shader.js';
+import { SpaceController } from './space.js';
 import { TerminalFleet } from './terminals.js';
 import { createOriginTransport, createSessionId, createShellTransport } from './transport.js';
 import { createWorkspaceLifecycle, describeActivity, sleepPolicy } from './workspace.js';
 
 const $ = (id) => document.getElementById(id);
 const rig = $('rig');
+const portList = $('port-list');
 const faceCountInput = $('face-count');
 const opacityInput = $('face-opacity');
-const momentumInput = $('momentum-duration');
 const gravityInput = $('zero-gravity');
 const swipeInput = $('air-swipe');
 const swipeCamera = $('air-swipe-camera');
@@ -41,6 +41,7 @@ const hostDirect = $('host-direct');
 const hostQr = $('host-qr');
 const desktopShells = $('desktop-shells');
 const workspaceLive = $('workspace-live');
+const shader = startShader($('shader-field'));
 const HANDOFF_KEY = 'coding-cube.handoff';
 const SWIPE_HINT_KEY = 'coding-cube.swipe-hint';
 const SWIPE_HINT_TIMES = 3;
@@ -64,9 +65,6 @@ let refreshWorkspace = null;
 // A cancelled wake must stay cancelled through a tab switch, or returning to the page
 // silently restarts the machine the user just declined to wait for.
 let cloudCancelled = false;
-// Why each face that lost its connection lost it. Shown in Computers, where somebody who
-// attached one will look, and never over the cube.
-const troubles = new Map();
 
 // Six terminals retrying and a workspace waking from sleep are the same picture. This
 // is the thing that tells them apart, and it must exist before the first transport is
@@ -76,7 +74,6 @@ const lifecycle = createWorkspaceLifecycle({
   refresh: () => refreshWorkspace?.(),
 });
 lifecycle.update({ faceCount });
-
 
 // Memoised, and that is load-bearing rather than an optimisation: without it the private
 // browsing branch mints a *different* id on every call, so nothing that compares this against
@@ -224,16 +221,6 @@ function transportForHost(host = activeHost()) {
   });
 }
 
-const view = createCubeView({
-  rig,
-  net: $('net'),
-  shadow: $('shadow'),
-  onPick(face) {
-    if (space.focused === face) space.stepBack();
-    else space.focus(face);
-  },
-  onStepBack: () => space.stepBack(),
-});
 const fleet = new TerminalFleet({
   slot: 0,
   transport: transportForHost(),
@@ -247,30 +234,28 @@ const fleet = new TerminalFleet({
     if (open && connectionState !== 'connected') setConnectionState('connected');
   },
   onCtrlChange: (armed) => keyRow.setCtrl(armed),
-  onLive: (face, printing) => view.live(face, printing),
-  onTrouble(face, reason) {
-    if (reason) troubles.set(face, reason);
-    else if (!troubles.delete(face)) return;
-    view.trouble(face, reason);
-    renderComputers();
-  },
   commands: demoCommands(),
 });
 const space = new SpaceController({
   viewport: $('viewport'),
   rig,
   onFocus(face) {
-    // The room dims around a face in use; see styles.css.
-    document.body.classList.add('is-focused');
     fleet.focus(face);
-    view.focus(face);
+    shader.setFocus(face);
+    updatePortState(face);
     // The local shell is a real terminal, so the keys matter even unattached.
-    if (matchMedia('(pointer: coarse)').matches) keyRow.show();
+    if (matchMedia('(pointer: coarse)').matches) {
+      document.body.classList.add('is-terminal-focused');
+      keyRow.show();
+    }
   },
-  onMove: (rotation) => view.turn(rotation),
+  onMove(rotation) {
+    shader.setOrbit(rotation);
+  },
   onRelease() {
-    document.body.classList.remove('is-focused');
-    view.focus(null);
+    shader.setFocus(null);
+    updatePortState(null);
+    document.body.classList.remove('is-terminal-focused');
     keyRow.hide();
     fleet.blur();
   },
@@ -279,7 +264,7 @@ const keyRow = createKeyRow({
   element: $('key-row'),
   onKey: (key) => fleet.sendKey(key),
   onCtrl: (armed) => fleet.setCtrlArmed(armed),
-  onRelease: () => space.stepBack(),
+  onRelease: () => space.release(),
   async onPaste() {
     try {
       fleet.paste(await navigator.clipboard.readText());
@@ -289,7 +274,7 @@ const keyRow = createKeyRow({
     }
   },
 });
-// The side a cap was entered from, so swiping back off the top or bottom returns there.
+// The side a cap was entered from, so swiping back off the Crown or Keel returns there.
 let swipeSide = 0;
 const swipe = createAirSwipe({
   video: $('air-swipe-video'),
@@ -311,7 +296,8 @@ const swipe = createAirSwipe({
   },
 });
 
-view.build();
+renderFaces();
+renderPorts();
 renderComputers();
 trackKeyboardInset();
 // Terminals come up immediately and are typeable with or without a computer.
@@ -324,25 +310,16 @@ connectHost();
 faceCountInput.min = String(MIN_FACES);
 faceCountInput.max = String(MAX_FACES);
 faceCountInput.value = String(faceCount);
-momentumInput.value = String(momentumSliderValue(space.settleSeconds));
 gravityInput.checked = space.zeroGravity;
 showFaceCount(faceCount);
 showOpacity();
-showMomentum();
 
 faceCountInput.addEventListener('input', () => showFaceCount(clampFaces(faceCountInput.value)));
 // Rebuilt on change, not input: dragging six to ten would otherwise tear the whole
 // fleet down and back up four times on the way, once per step the thumb passes over.
 faceCountInput.addEventListener('change', () => applyFaceCount(faceCountInput.value));
 opacityInput.addEventListener('input', showOpacity);
-momentumInput.addEventListener('input', () => {
-  space.setMomentumDuration(momentumDuration(momentumInput.value));
-  showMomentum();
-});
-gravityInput.addEventListener('change', () => {
-  space.setZeroGravity(gravityInput.checked);
-  showMomentum();
-});
+gravityInput.addEventListener('change', () => space.setZeroGravity(gravityInput.checked));
 
 // Without WebGPU there is nothing to offer, so the setting is never shown rather than
 // shown as unsupported to somebody who did not ask for it.
@@ -365,31 +342,6 @@ swipeCamera.addEventListener('change', async () => {
   swipeCamera.disabled = true;
   await swipe.selectCamera(swipeCamera.value);
   swipeCamera.disabled = false;
-});
-
-// With no face in use the keyboard belongs to the cube: a number goes to that face, the
-// arrows turn it, and anything else somebody types goes to the face in front of them.
-window.addEventListener('keydown', (event) => {
-  if (space.focused !== null || event.metaKey || event.ctrlKey || event.altKey) return;
-  if (event.target.closest?.('input, select, textarea, [popover]') || document.querySelector('[popover]:popover-open')) return;
-  const sides = FACETS.filter((facet) => !facet.cap).length;
-  const turn = { ArrowLeft: [0, 360 / sides], ArrowRight: [0, -360 / sides], ArrowUp: [-45, 0], ArrowDown: [45, 0] }[event.key];
-  if (turn) {
-    event.preventDefault();
-    space.turnBy(...turn);
-    return;
-  }
-  // Space and Enter press whichever button has the keyboard.
-  if (event.key.length !== 1 || event.key === ' ') return;
-  event.preventDefault();
-  const digit = /^\d$/.test(event.key) ? (Number(event.key) + 9) % 10 : null;
-  if (digit !== null) {
-    space.focus(digit);
-    return;
-  }
-  const face = frontFace(space.rotation);
-  space.focus(face);
-  fleet.input(face, event.key);
 });
 
 onPageActivity((active) => {
@@ -565,7 +517,6 @@ async function connectHost({ requested = false } = {}) {
 }
 
 function setConnectionState(state) {
-  const arrived = connectionState !== state;
   connectionState = state;
   document.body.classList.toggle('is-demo', state === 'demo');
   document.body.classList.toggle('is-connected', state === 'connected');
@@ -574,7 +525,6 @@ function setConnectionState(state) {
   // matters because a stale one would keep saying "Needs attention".
   if (state === 'demo') lifecycle.update({ cloud: false, error: null, preparing: false, faces: 0 });
   else lifecycle.update({ cloud: activeHost().kind === 'agentcore', connection: state });
-  if (state === 'demo' && arrived) fleet.openDemo();
   renderComputers();
 }
 
@@ -605,8 +555,6 @@ function connection() {
     if (!host.lastConnected && !host.token) return { invite: true };
     return { name: host.name, note: 'Not answering', tone: 'bad', action: 'Retry' };
   }
-  const lost = troubles.size;
-  if (lost) return { name: host.name, note: `${lost} of ${faceCount} faces not connected`, tone: 'bad', action: 'Retry' };
   return { name: host.name, note: '', tone: 'ok' };
 }
 
@@ -769,7 +717,6 @@ function hostRow(host, now) {
   // The cloud's origin is the minter's address. That is not where the terminals are, so
   // the cloud says what it does instead of where it is.
   const where = cloud ? 'Sleeps when idle' : host.origin.replace(/^https?:\/\//, '');
-  const detail = now.detail || [...new Set(troubles.values())].join(' ');
   const last = describeActivity({ cloud, connection: 'idle', lastConnected: host.lastConnected });
   use.innerHTML = `<i data-tone="${current ? now.tone : ''}"></i><span><strong></strong><small></small></span>`;
   use.querySelector('strong').textContent = host.name;
@@ -777,7 +724,7 @@ function hostRow(host, now) {
   if (current) {
     const word = document.createElement('b');
     word.textContent = `${now.note || 'Connected'}.`;
-    line.append(word, ` ${detail || where}`);
+    line.append(word, ` ${now.detail || where}`);
   } else {
     line.textContent = last && last !== 'never started' ? `${where}, ${last}` : where;
   }
@@ -823,6 +770,58 @@ function rowButton(host, role) {
   return button;
 }
 
+// The prism's shape is data: styles.css owns the transforms and each panel carries
+// only its own angle, so the same rules draw a square prism and a ten-face drum.
+function renderFaces() {
+  const count = FACETS.length;
+  rig.style.setProperty('--sides', String(FACETS.filter((facet) => !facet.cap).length));
+  // Null at six faces, and an unset property is what styles.css falls back on — so the
+  // square prism's caps keep the cube's exact square panel rather than a clip that
+  // happens to trace it.
+  setOrClear(rig, '--cap-size', capSize(count));
+  setOrClear(rig, '--cap-padding', capPadding(count));
+  rig.replaceChildren(...FACETS.map((facet) => {
+    const panel = document.createElement('article');
+    panel.className = `panel panel--${facet.cap ? 'cap' : 'side'}`;
+    panel.dataset.face = String(facet.face);
+    panel.style.setProperty('--panel-angle', `${facet.angle}deg`);
+    // Per panel, not per rig: the two caps look at the drum from opposite sides, so at
+    // an odd side count their polygons are mirror images rather than the same shape.
+    if (facet.cap) setOrClear(panel, '--cap-clip', capClipPath(count, facet.angle));
+    panel.setAttribute('aria-label', `${facet.name} terminal`);
+
+    const header = document.createElement('header');
+    header.innerHTML = `
+      <span><i></i><strong>${facet.name}</strong></span>
+    `;
+    const surface = document.createElement('div');
+    surface.className = 'terminal-surface';
+    // TerminalFleet.start() finds its host element by this id and no other way.
+    surface.id = `terminal-${facet.face}`;
+
+    panel.append(header, surface);
+    return panel;
+  }));
+}
+
+function renderPorts() {
+  portList.replaceChildren(...FACETS.map((facet) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'port-button';
+    button.dataset.face = String(facet.face);
+    button.dataset.index = String(facet.face + 1);
+    button.setAttribute('aria-label', `Focus ${facet.name} terminal`);
+    button.setAttribute('aria-pressed', 'false');
+    button.innerHTML = `<span><strong>${facet.name}</strong></span>`;
+    button.addEventListener('click', () => {
+      if (space.focused === facet.face) space.release();
+      else space.focus(facet.face);
+    });
+    return button;
+  }));
+}
+
 function storedFaceCount() {
   try {
     const saved = localStorage.getItem(FACE_COUNT_KEY);
@@ -866,9 +865,8 @@ function applyFaceCount(value, { persist = true } = {}) {
   faceCount = count;
   setFaceCount(count);
   space.release();
-  troubles.clear();
-  view.build();
-  view.turn(space.rotation);
+  renderFaces();
+  renderPorts();
   rebuildTerminals();
 }
 
@@ -898,7 +896,6 @@ function rebuildTerminals() {
   fleet.start();
   fleet.setWindowActive(isPageActive());
   if (wasAttached) fleet.attach();
-  if (connectionState === 'demo') fleet.openDemo();
   lifecycle.update({ faces: 0 });
 }
 
@@ -913,13 +910,17 @@ function showOpacity() {
   $('face-opacity-value').value = `${Math.round(opacity * 100)}%`;
 }
 
-function showMomentum() {
-  const seconds = Math.round(space.settleSeconds);
-  const minutes = Math.floor(seconds / 60);
-  const text = seconds < 1 ? 'under 1 sec' : minutes ? `${minutes} min${seconds % 60 ? ` ${seconds % 60} sec` : ''}` : `${seconds} sec`;
-  $('momentum-duration-value').value = text;
-  momentumInput.setAttribute('aria-valuetext', text);
-  momentumInput.disabled = !space.zeroGravity;
+function updatePortState(face) {
+  portList.querySelectorAll('.port-button').forEach((button) => {
+    const active = Number(button.dataset.face) === face;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function setOrClear(element, property, value) {
+  if (value === null) element.style.removeProperty(property);
+  else element.style.setProperty(property, value);
 }
 
 async function refreshCameras() {

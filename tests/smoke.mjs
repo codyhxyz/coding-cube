@@ -593,7 +593,6 @@ try {
   assert.equal(home.status, 200, 'index should be served');
   const homeSource = await home.text();
   assert.match(homeSource, /Coding Cube/, 'index should contain the app shell');
-  assert.match(homeSource, /momentum-duration/, 'settings should expose the momentum slider');
   assert.match(homeSource, /zero-gravity/, 'settings should expose the zero-gravity toggle');
   assert.match(homeSource, /id="air-swipe" type="checkbox"/, 'settings should expose the opt-in air swipe');
   assert.match(homeSource, /Attach a computer/, 'an unattached cube should offer a computer');
@@ -627,7 +626,7 @@ try {
   assert.equal(icon.headers.get('content-type'), 'image/png', 'icons must not be served as a download');
 
   const styles = await (await fetch(`${httpBase}/styles.css`)).text();
-  assert.match(styles, /@media \(max-height: 520px\)/, 'a phone on its side needs a layout of its own');
+  assert.match(styles, /\(max-height: 520px\) and \(pointer: coarse\)/, 'short landscape phones should use the mobile controls');
   assert.match(styles, /\.swipe-ready \{[^}]*pointer-events: none/s, 'the ready glow must never take a click meant for the cube');
   assert.match(styles, /\.air-swipe-settings\[hidden\] \{ display: none; \}/, 'an unsupported browser must not see the air swipe setting');
   assert.match(styles, /@media \(hover: hover\)/, 'hover states must not stick after a tap');
@@ -690,7 +689,6 @@ try {
   // keeps one status line, in the top bar, and has nothing to draw over the cube with.
   const viewportMarkup = homeSource.match(/<main[\s\S]*?<\/main>/)[0];
   assert.doesNotMatch(viewportMarkup, /<button|aria-live|status|banner/, 'nothing about a connection may sit over the cube');
-  assert.doesNotMatch(terminalSource, /retrying in|channel closed/, 'connection trouble must not be printed into a terminal');
   assert.match(mainSource, /life\.label, life\.elapsed/, 'a wait with no elapsed time is the endless spinner the plan forbids');
   assert.match(mainSource, /action: life\.action/, 'a state with no recovery action is a dead end');
   assert.match(mainSource, /if \(!host\.lastConnected && !host\.token\) return \{ invite: true \}/, 'somebody who never attached a computer is invited to, not told one is missing');
@@ -707,6 +705,12 @@ try {
 
   const lifecycleModule = await fetch(`${httpBase}/app/workspace.js`);
   assert.equal(lifecycleModule.status, 200, 'the lifecycle module should be served');
+
+  const shader = await fetch(`${httpBase}/app/shader.js`);
+  assert.equal(shader.status, 200, 'custom shader should be served');
+  const shaderSource = await shader.text();
+  assert.match(shaderSource, /gl_FragColor/, 'custom fragment shader should compile in the browser');
+  assert.doesNotMatch(shaderSource, /u_time|devicePixelRatio|prefers-reduced-motion/, 'shader should only redraw on events at DPR 1');
 
   for (const asset of ['xterm.mjs', 'addon-attach.mjs', 'addon-webgl.mjs']) {
     const response = await fetch(`${httpBase}/vendor/${asset}`);
@@ -807,34 +811,14 @@ async function checkStateMachineRegressions() {
     let written = '';
     let onData = () => {};
     const term = { write: (text) => { written += text; }, onData: (fn) => { onData = fn; return { dispose() {} }; } };
-    const shell = createLocalShell({ term, facet: { name: 'Face 1' } });
+    const shell = createLocalShell({ term, facet: { name: 'Fore' } });
     const typeLine = async (text) => { written = ''; await onData(`${text}\r`); return written; };
     assert.match(await typeLine('echo "hello there" cube'), /hello there cube/, 'echo should print its arguments');
     for (const line of ['echo hi', 'ls', 'git status', 'date', 'history', 'help']) {
       assert.doesNotMatch(await typeLine(line), /\x1b\[31m/, `\`${line}\` must not paint the demo shell red for a first visitor`);
     }
     assert.match(await typeLine('history'), /echo hi[\s\S]*git status/, 'history should list what this face typed');
-
-    // The demo faces open on running programs. A visitor who clicks one and types must get
-    // a prompt holding what they typed, and an attached computer must get a clean terminal.
-    term.cols = 40;
-    term.rows = 12;
-    for (const name of ['life', 'maze', 'sort', 'clock', 'primes']) {
-      written = '';
-      shell.run(name);
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      assert.ok(written.length > 40, `${name} should draw something`);
-      await onData('l');
-      assert.match(written, /face-1\x1b\[0m \$ l$/, `a key should stop ${name} and land on the prompt`);
-      await onData('\x15');
-    }
-    shell.run('life');
-    await new Promise((resolve) => setTimeout(resolve, 30));
     shell.dispose();
-    assert.match(written, /\x1b\[\?1049l\x1b\[\?25h$/, 'a shell replaced mid-program should hand back the main screen');
-    written = '';
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    assert.equal(written, '', 'a disposed shell must not write into the terminal that replaced it');
   }
 
   // crypto.randomUUID exists only in secure contexts; a plain-http LAN cube threw at load.
@@ -1669,11 +1653,10 @@ function checkTwoInputSpace() {
     space.focus(3);
     assert.equal(space.rotation.y, 90, 'one swipe should animate one step, not most of a turn');
 
-    const focusedZoom = space.zoom;
     space.focus(0);
     panelClasses.remove('is-focused');
-    assert.equal(space.zoom, focusedZoom, 'a focused face is always full size, so focusing must not spend the zoom to come back to');
-    assert.deepEqual(space.rotation, { x: 0, y: 0 }, 'a face in use should be square on');
+    const focusedZoom = space.zoom;
+    assert.equal(focusedZoom, 1.08, 'focusing should reset oversized cube zoom so the terminal fits the viewport');
     let prevented = false;
     listeners.get('wheel')({ target, deltaY: 100, preventDefault() { prevented = true; } });
     assert.equal(space.zoom, focusedZoom, 'focused terminal state should own wheel input even when its DOM class is stale');
@@ -1702,14 +1685,6 @@ function checkTwoInputSpace() {
     listeners.get('wheel')({ target, deltaY: 100, preventDefault() { prevented = true; } });
     assert.ok(space.zoom < focusedZoom, 'unfocused wheel input should still control cube depth');
     assert.equal(prevented, true, 'cube depth input should prevent page scrolling');
-
-    space.focus(0);
-    space.stepBack();
-    assert.equal(space.focused, null, 'stepping back should leave the face');
-    assert.equal(frontFace(space.rotation), 0, 'the face you left should still be the one in front');
-    const before = space.rotation.y;
-    space.turnBy(0, 90);
-    assert.equal(space.rotation.y, before + 90, 'the arrow keys should turn the cube by a whole face');
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
@@ -1788,13 +1763,13 @@ function checkSwipeNeighbours() {
       // The face brought in by a left swipe must sit to the right of the one in front.
       const rightward = rotatedX(next, side.view);
       assert.ok(rightward > 0.5, `${next.name} should be on the right while looking at ${side.name}`);
-      assert.equal(neighbourFace(side.face, 'down', side.face, facets), 4, 'a swipe down pulls the top in from above');
-      assert.equal(neighbourFace(side.face, 'up', side.face, facets), 5, 'a swipe up brings the bottom in from below');
+      assert.equal(neighbourFace(side.face, 'down', side.face, facets), 4, 'a swipe down pulls the Crown in from above');
+      assert.equal(neighbourFace(side.face, 'up', side.face, facets), 5, 'a swipe up brings the Keel in from below');
     }
     const port = sides.at(-1).face;
-    assert.equal(neighbourFace(4, 'up', port, facets), port, 'swiping back off the top returns to the side it was entered from');
-    assert.equal(neighbourFace(5, 'down', port, facets), port, 'swiping back off the bottom returns to the side it was entered from');
-    assert.equal(neighbourFace(4, 'down', port, facets), null, 'there is nothing above the top');
+    assert.equal(neighbourFace(4, 'up', port, facets), port, 'swiping back off the Crown returns to the side it was entered from');
+    assert.equal(neighbourFace(5, 'down', port, facets), port, 'swiping back off the Keel returns to the side it was entered from');
+    assert.equal(neighbourFace(4, 'down', port, facets), null, 'there is nothing above the Crown');
     assert.equal(neighbourFace(4, 'left', port, facets), sides[0].face, 'a sideways swipe on a cap moves on round the ring');
   }
 }

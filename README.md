@@ -156,14 +156,13 @@ tests/           smoke.mjs, the end-to-end check
 ## Controls
 
 - Drag to orbit the cube
-- Click a face, press its number, or use the unfolded cube in the corner to step into it
-- Or just start typing: with no face in use, keys go to the one in front, and the arrow keys turn the cube
+- Click a face or pick it from the list to focus its shell
 - Type directly into the focused terminal
 - Pinch or scroll to zoom
 - Move the pointer to nudge the cube's drift
 - Adjust the number of faces, their opacity, or the drift in Settings
 - Turn on Air swipe in Settings (where WebGPU is available), raise an open hand, and swipe to move between faces
-- Tap away from the cube, or press `Shift+Esc`, to step back — plain `Esc` belongs to the terminal
+- Tap away from the cube, or press `Shift+Esc`, to release focus — plain `Esc` belongs to the terminal
 
 ## On a phone
 

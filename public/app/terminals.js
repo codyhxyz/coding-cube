@@ -2,31 +2,23 @@ import { AttachAddon } from '/vendor/addon-attach.mjs';
 import { isPageActive } from './activity.js';
 import { createOriginTransport } from './transport.js';
 import { accessoryKeyInput, commandKeyInput, commandPromptDirection, ctrlCode, promptLine } from './terminal-keys.js';
-import { OPENING } from './demo-programs.js';
 import { createLocalShell } from './local-shell.js';
 import { FitAddon } from '/vendor/addon-fit.mjs';
 import { WebglAddon } from '/vendor/addon-webgl.mjs';
 import { Terminal } from '/vendor/xterm.mjs';
 import { FACETS } from './facets.js';
 
-// Output this recent means a face is doing something. Long enough to bridge the gaps between
-// an agent's redraws, short enough that a face going quiet shows while you are looking.
-const LIVE_MS = 1200;
-
 export class TerminalFleet {
   // The transport is what a face is actually plugged into: today's loopback/Tailscale
   // WebSocket, or an AgentCore shell. It owns opening a face and encoding a resize,
   // which is the whole difference between the two.
-  constructor({ slot = 0, onConnection = () => {}, onCtrlChange = () => {}, onLive = () => {}, onTrouble = () => {}, commands = {}, transport } = {}) {
+  constructor({ slot = 0, onConnection = () => {}, onCtrlChange = () => {}, commands = {}, transport } = {}) {
     this.slot = slot;
     this.transport = transport || createOriginTransport();
     this.entries = new Map();
     this.resizeObserver = new ResizeObserver(() => this.fitAll());
     this.onConnection = onConnection;
     this.onCtrlChange = onCtrlChange;
-    // A face started or stopped printing, and a face lost its connection or got it back.
-    this.onLive = onLive;
-    this.onTrouble = onTrouble;
     this.commands = commands;
     this.focusedFace = null;
     this.ctrlArmed = false;
@@ -61,23 +53,7 @@ export class TerminalFleet {
       entry.ws = null;
       ws?.close();
       this.#openLocalShell(entry);
-      this.onTrouble(entry.facet.face, null);
     }
-  }
-
-  // Puts something on the faces for a visitor with no computer attached. Only a face still
-  // on its own shell at an untouched prompt takes one.
-  openDemo() {
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    for (const entry of this.entries.values()) {
-      const command = OPENING[entry.facet.face];
-      if (command && (!still || command === 'help')) entry.shell?.run(command);
-    }
-  }
-
-  /** Sends keystrokes to a face as though they were typed there. */
-  input(face, data) {
-    this.entries.get(face)?.term.input(data);
   }
 
   start() {
@@ -92,10 +68,10 @@ export class TerminalFleet {
         convertEol: true,
         scrollback: 5000,
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-        fontSize: 13,
-        lineHeight: 1.15,
+        fontSize: 12,
+        lineHeight: 1.12,
         allowTransparency: true,
-        theme: TERMINAL_THEME,
+        theme: terminalTheme(facet),
       });
 
       const prompts = new Set();
@@ -132,8 +108,7 @@ export class TerminalFleet {
       } catch (error) {
         console.warn(`WebGL renderer unavailable for ${facet.name}; using xterm fallback`, error);
       }
-      const entry = { facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null, live: 0 };
-      term.onWriteParsed(() => this.#markLive(entry));
+      const entry = { facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null };
       this.entries.set(facet.face, entry);
       this.resizeObserver.observe(host);
       if (this.attached && isPageActive()) this.#connect(entry);
@@ -205,15 +180,6 @@ export class TerminalFleet {
     }
   }
 
-  #markLive(entry) {
-    if (!entry.live) this.onLive(entry.facet.face, true);
-    clearTimeout(entry.live);
-    entry.live = setTimeout(() => {
-      entry.live = 0;
-      this.onLive(entry.facet.face, false);
-    }, LIVE_MS);
-  }
-
   // A soft keyboard has no Ctrl, so the accessory row arms it and the next
   // character is transformed before xterm sees it.
   #armStickyCtrl(term) {
@@ -271,7 +237,6 @@ export class TerminalFleet {
       this.#repaint(entry, ws);
       counted = true;
       this.openCount += 1;
-      this.onTrouble(entry.facet.face, null);
       this.onConnection(this.openCount);
     });
 
@@ -285,13 +250,17 @@ export class TerminalFleet {
       }
       if (entry.ws !== ws) return;
       entry.ws = null;
-      // Whatever went wrong, the face keeps a keyboard: its own shell comes back. The reason
-      // goes to the interface, never into the terminal, where it would read as output.
+      // Whatever went wrong, the face keeps a keyboard: the local shell comes back first and
+      // the reason is printed above its prompt. Writing the reason before reopening the shell
+      // either had the shell's clear-screen erase it, or — when the shell was already up —
+      // wrote it across the line being typed, once a second.
       this.#openLocalShell(entry);
       if (event.code === 1011) {
-        this.onTrouble(entry.facet.face, /AWS login required/i.test(event.reason)
+        const message = /AWS login required/i.test(event.reason)
           ? 'AWS login required; run `aws login`, then choose Retry'
-          : event.reason || 'The terminal could not start.');
+          : `terminal unavailable${event.reason ? `: ${event.reason}` : ''}; choose Retry to try again`;
+        entry.shell.println(`\x1b[31m${message}\x1b[0m`);
+        entry.shell.reprompt();
         return;
       }
       // Backoff resets only after a connection that actually held. A face that never opened
@@ -300,7 +269,9 @@ export class TerminalFleet {
       const delay = Math.min(1000 * 2 ** entry.failures++, 60_000);
       // The close reason is the only thing that distinguishes "your credentials expired"
       // from "the network blipped". Dropping it leaves an unfalsifiable retry loop.
-      this.onTrouble(entry.facet.face, event.reason || `The connection closed (code ${event.code}).`);
+      const why = event.reason ? ` (${event.reason})` : event.code ? ` (code ${event.code})` : '';
+      entry.shell.println(`\x1b[33mchannel closed${why}; retrying in ${Math.ceil(delay / 1000)}s…\x1b[0m`);
+      entry.shell.reprompt();
       setTimeout(() => {
         if (this.attached && isPageActive() && !entry.ws) this.#connect(entry);
       }, delay);
@@ -385,27 +356,25 @@ function jumpPrompt(term, prompts, direction) {
   else if (direction > 0 && !atBottom) term.scrollToBottom();
 }
 
-const TERMINAL_THEME = {
-  // Alpha 0 in hex: the WebGL renderer reads the word `transparent` as opaque black.
-  background: '#070b1200',
-  foreground: '#e3ece6',
-  cursor: '#4fd89a',
-  cursorAccent: '#070b12',
-  selectionBackground: '#4fd89a44',
-  black: '#0c1512',
-  red: '#ff7b72',
-  green: '#4fd89a',
-  yellow: '#e8c468',
-  blue: '#74a9ff',
-  magenta: '#c99bf5',
-  cyan: '#5ccfd6',
-  white: '#d5e0da',
-  brightBlack: '#75849a',
-  brightRed: '#ffa198',
-  brightGreen: '#8aeabd',
-  brightYellow: '#f5dc97',
-  brightBlue: '#a5c8ff',
-  brightMagenta: '#dfc1fb',
-  brightCyan: '#97e6ea',
-  brightWhite: '#ffffff',
-};
+function terminalTheme(facet) {
+  return {
+    ...facet.theme,
+    selectionBackground: '#ffffff2e',
+    black: '#020617',
+    red: '#fb7185',
+    green: '#34d399',
+    yellow: '#facc15',
+    blue: '#60a5fa',
+    magenta: '#c084fc',
+    cyan: '#22d3ee',
+    white: '#e5e7eb',
+    brightBlack: '#64748b',
+    brightRed: '#fda4af',
+    brightGreen: '#86efac',
+    brightYellow: '#fde68a',
+    brightBlue: '#93c5fd',
+    brightMagenta: '#d8b4fe',
+    brightCyan: '#67e8f9',
+    brightWhite: '#ffffff',
+  };
+}
