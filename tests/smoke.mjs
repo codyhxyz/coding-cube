@@ -1609,11 +1609,15 @@ async function checkHerdrStateEndpoint() {
 process.stdin.setRawMode(true);
 process.stdout.write('window:' + (process.env.HERDR_ENV ?? 'clean') + '\\x1b[?1049h\\x1b[?2026h');
 process.stdout.on('resize', () => process.stdout.write('paint:' + process.stdout.rows + ' ' + process.stdout.columns + '\\n'));
+process.on('SIGHUP', () => { process.stdout.write('bye '.repeat(100000)); process.exit(0); });
+const flood = () => process.stdout.write('flood '.repeat(10000), () => setImmediate(flood));
 let line = '';
 process.stdin.on('data', (data) => {
   for (const key of String(data)) {
     if (key === '\\r') {
       process.stdout.write('echo:' + line.replace('\\x02', '^B') + ':size:' + process.stdout.rows + ' ' + process.stdout.columns + '\\n');
+      if (line === 'flood') flood();
+      if (line === 'leave') { process.stdout.write('flood '.repeat(3000000)); process.exit(0); }
       line = '';
       continue;
     }
@@ -1674,6 +1678,8 @@ fi
     await rm(`${statePath}.slow`);
     joiner.close();
     first.close();
+
+    await checkClosedWindows(wsBase, runtime.terminalGrid);
 
     // The startup window's half: the tabs on offer, and a face opened on one of them.
     const offered = (await (await fetch(`${httpBase}/api/herdr/tabs`)).json()).tabs;
@@ -2098,7 +2104,76 @@ async function checkStalledDevice(wsBase, grid) {
   stalled.ws.resume();
   await waitUntil(() => stalled.tail.includes('alone-over'), 20_000);
   assert.ok(stalled.tail.includes('alone-over') && !stalled.reset, 'the only device sees all of the output');
+  // Closed while printing: the handle count at the end of this file is watching.
+  stalled.ws.send('yes\r');
+  await waitUntil(() => stalled.tail.includes('y\r\ny\r\n'));
   stalled.ws.close();
+}
+
+// A program prints as it exits, and hangs there if its terminal has been paused and is not
+// read again, holding the terminal open for as long as the gateway runs.
+async function checkClosedWindows(wsBase, grid) {
+  const running = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const handles = () => (process.platform === 'darwin' ? openPtyHandles() : 0);
+  const open = async (face) => {
+    const ws = new WebSocket(`${wsBase}/ws/pty?face=${face}&slot=0`);
+    let output = '';
+    ws.on('message', (raw) => { output = (output + raw).slice(-4000); });
+    ws.on('error', () => {});
+    await new Promise((resolve) => ws.once('open', resolve));
+    ws.send(sizeFrame(100, 30));
+    await waitUntil(() => output.includes(`echo:^Bg/Face ${face + 1}:`));
+    return { ws, session: grid.sessions.get(`${face}.0`), output: () => output };
+  };
+  const waiting = ({ session }) => Math.max(...[...session.clients].map((client) => client.bufferedAmount));
+  const before = handles();
+
+  const quiet = await open(0);
+  quiet.ws.close();
+  await waitUntil(() => !running(quiet.session.pty.pid));
+  assert.equal(running(quiet.session.pty.pid), false, 'a closed window must be able to print its way out');
+
+  const busy = await open(1);
+  busy.ws.send('flood\r');
+  await waitUntil(() => busy.output().includes('flood flood'));
+  busy.ws.close();
+  await waitUntil(() => !running(busy.session.pty.pid));
+  assert.equal(running(busy.session.pty.pid), false, 'a window closed while it is printing must exit');
+
+  const vanished = await open(2);
+  vanished.ws.send('flood\r');
+  await waitUntil(() => vanished.output().includes('flood flood'));
+  vanished.ws.pause();
+  await waitUntil(() => waiting(vanished) > 1024 * 1024);
+  vanished.ws.terminate();
+  await waitUntil(() => !running(vanished.session.pty.pid));
+  assert.equal(running(vanished.session.pty.pid), false, 'a window held back for a device that vanished must exit');
+  await waitUntil(() => handles() <= before);
+  assert.ok(handles() <= before, 'no closed window may keep its terminal open');
+
+  // A device still draining when its window has gone must not touch the descriptor: by then
+  // it can be another face's terminal.
+  const slow = await open(3);
+  const quick = new WebSocket(`${wsBase}/ws/pty?face=3&slot=0`);
+  await new Promise((resolve, reject) => quick.once('open', resolve).once('error', reject));
+  await waitUntil(() => slow.session.clients.size === 2);
+  slow.ws.pause();
+  const gone = new Promise((resolve) => quick.once('close', resolve));
+  quick.send('leave\r');
+  await gone;
+  const sizes = [];
+  slow.session.pty.resize = (...size) => { sizes.push(size); };
+  slow.ws.resume();
+  await new Promise((resolve) => { slow.ws.once('close', resolve); });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.deepEqual(sizes, [], 'a window that has gone is never resized');
 }
 
 function rejectsInvalidResize(wsBase) {
