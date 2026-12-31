@@ -6,7 +6,8 @@
     "site": "node ../site/build.mjs",
     "which": "node which.mjs",
     "one": "node one.mjs",
-    "stills": "node stills.mjs"
+    "stills": "node stills.mjs",
+    "gta": "uv run gta.py track && node gta.mjs && uv run gta.py film"
   },
   "dependencies": { "playwright": "1.58.2" }
 }
