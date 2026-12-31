@@ -1208,6 +1208,7 @@ async function checkSteering() {
   await waitUntil(() => short.typed.at(-1) === '\r');
   assert.equal(rows(), 12, 'Enter still has to reach the picker');
   short.say('\x1b[?2026h');
+  await waitUntil(() => rows() === 10);
   assert.equal(rows(), 10, 'then it is the size of the phone');
   assert.equal(short.finished(), 1, 'and the caller is told to say so to Herdr');
 

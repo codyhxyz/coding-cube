@@ -156,12 +156,15 @@ export function steerWindow(face, { onData, write, onDone = () => {}, keys = ste
       return;
     }
     // Enter closes the picker, and Herdr draws what was under it. Only then may the window
-    // shrink to a size the picker does not fit in, and its viewers have the keyboard.
-    waitFor(drew, 'leave its Go to picker', () => {
+    // shrink to a size the picker does not fit in. The hold is for a frame of the search
+    // still on its way, which looks the same.
+    waitFor(drew, 'leave its Go to picker', () => after(HOLD_MS, () => {
       control.stop();
       onDone();
-    });
+    }));
     send(key);
+    // The window is as good as home: what its viewers type now arrives after Enter.
+    control.typing = false;
   };
 
   const unsubscribe = onData((chunk) => {
