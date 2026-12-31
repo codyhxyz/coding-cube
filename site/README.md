@@ -24,9 +24,10 @@ npm --prefix site run deploy
 
 `build.mjs` bundles `public/app` into one hashed script under `/assets/` and inlines the
 styles; `npm start` serves the same source unbundled. It finds its entry points in
-`index.html` and in `new Worker('/app/…')` calls, so neither needs listing, and fails on one it cannot
-recognise. `boot.mjs` then opens the result in headless Chrome and fails unless six terminals
-come up without an uncaught error; `npm run check` runs both. Set `CHROME` if yours is
+`index.html` and in `new Worker('/app/…')` calls, so neither needs
+listing, and fails on one it cannot recognise. `boot.mjs` then opens the result in headless
+Chrome under the hosted address, mapped to a local server, and fails unless the demo comes up
+with six terminals, nothing missing and no uncaught error; `npm run check` runs both. Set `CHROME` if yours is
 somewhere unusual.
 
 Functions are picked up from `site/functions/` automatically. To check they still compile

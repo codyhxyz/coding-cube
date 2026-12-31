@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { cp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { DEFAULT_WEB_ORIGIN } from '../public/app/connection-config.js';
 import { VENDOR_ASSETS } from '../src/vendor-assets.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -135,9 +137,7 @@ async function buildPage() {
   }
 
   // A font keeps its name, so its content goes in the query: a changed font is a new URL.
-  for (const route of new Set(html.match(/\/fonts\/[^"'()?#\s]+/g))) {
-    html = html.replaceAll(route, `${route}?v=${hash(await readFile(path.join(publicDir, route)))}`);
-  }
+  html = html.replace(/\/fonts\/[^"'()?#\s]+/g, (route) => `${route}?v=${hash(readFileSync(path.join(publicDir, route)))}`);
   // The copied original goes; what ships is written at the end, once it can carry a stamp.
   await rm(path.join(dist, 'index.html'));
   return html;
@@ -149,25 +149,47 @@ async function assertComplete(html) {
   const problems = [];
   for (const [tag, attributes, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
     const src = attributes.match(/\bsrc\s*=\s*["']?([^"'\s>]+)/)?.[1];
-    if (src ? !/^(\/assets\/|https:)/.test(src) : /\bimport\b/.test(body)) problems.push(`index.html: script not bundled: ${tag.slice(0, 120)}`);
+    const data = /\btype\s*=\s*["']?application\//.test(attributes); // JSON-LD
+    const imports = !data && /\bimport\s*(["'({*]|[\w$]+\s*(,|from\b))/.test(body);
+    if (src ? !/^(\/assets\/|https:)/.test(src) : imports) problems.push(`index.html: script not bundled: ${tag.slice(0, 120)}`);
   }
-  for (const [tag] of html.matchAll(/<link\b[^>]*\bstylesheet\b[^>]*>/g)) problems.push(`index.html: stylesheet not inlined: ${tag}`);
+  for (const [tag] of html.matchAll(/<link\b[^>]*\bstylesheet\b[^>]*>/g)) {
+    if (!/\bhref\s*=\s*["']?https:/.test(tag)) problems.push(`index.html: stylesheet not inlined: ${tag}`);
+  }
+
+  // Every file the page and the manifest name: by href or src, or by full address, which is
+  // how link previews and the install command are written.
+  const manifest = await readFile(path.join(dist, 'manifest.webmanifest'), 'utf8');
+  const named = [
+    ...[...html.matchAll(/\s(?:href|src)\s*=\s*["']?([^"'\s>]+)/g)].map(([, url]) => ['index.html', url]),
+    ...[...html.matchAll(new RegExp(`${DEFAULT_WEB_ORIGIN}/[^"'\\s<|]*`, 'g'))].map(([url]) => ['index.html', url]),
+    ...[...manifest.matchAll(/"src"\s*:\s*"([^"]+)"/g)].map(([, url]) => ['manifest.webmanifest', url]),
+  ];
+  for (const [name, address] of named) {
+    const url = new URL(address, DEFAULT_WEB_ORIGIN);
+    if (url.origin === DEFAULT_WEB_ORIGIN && url.pathname !== '/' && !(await isShipped(url.pathname))) problems.push(`${name}: ${address} is not in the build`);
+  }
 
   const scripts = (await files(dist)).filter((each) => /^(assets|app)\/.*\.js$/.test(each));
   const sources = await Promise.all(scripts.map(async (each) => [each, await readFile(path.join(dist, each), 'utf8')]));
   for (const [name, text] of sources) {
     // `new Worker("/app/x.js?v=…")` is the one form that gets built.
     for (const [call] of text.matchAll(/\bnew (?:Shared)?Worker\((?!"\/app\/[^"?]+\?v=)[^)]{0,80}|\bimport\.meta\.url\b|\bserviceWorker\.register\([^)]{0,80}|\.addModule\([^)]{0,80}/g)) {
-      problems.push(`${name}: not built: ${call} (write new Worker('/app/<file>.js', …))`);
+      problems.push(`${name}: not built: ${call} (the build only follows new Worker('/app/<file>.js', …))`);
     }
   }
   for (const [name, text] of [['index.html', html], ...sources]) {
     for (const [, route, query] of text.matchAll(/["'`(](\/(?:app|assets|fonts|icons|vendor)\/[^"'`)?#\s]*)(\?v=)?/g)) {
-      if (!(await stat(path.join(dist, route)).catch(() => null))?.isFile()) problems.push(`${name}: ${route} is not in the build`);
+      const computed = /\/$|\$\{/.test(route); // '/icons/' + name
+      if (!computed && !(await isShipped(route))) problems.push(`${name}: ${route} is not in the build`);
       else if (/^\/(app|fonts)\//.test(route) && !query) problems.push(`${name}: ${route} has no content hash`);
     }
   }
-  if (problems.length) throw new Error(`the build is incomplete:\n  ${problems.join('\n  ')}`);
+  if (problems.length) throw new Error(`the build is incomplete:\n  ${[...new Set(problems)].join('\n  ')}`);
+}
+
+async function isShipped(route) {
+  return (await stat(path.join(dist, route)).catch(() => null))?.isFile() ?? false;
 }
 
 async function files(directory) {
