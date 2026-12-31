@@ -4,6 +4,8 @@
 // is also why this can never reach the real site. Chrome and openssl are on the CI image
 // and on any Mac this is worked on, so nothing is installed.
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { statSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import https from 'node:https';
 import os from 'node:os';
@@ -20,8 +22,10 @@ const chrome = process.env.CHROME
   || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
+// Ctrl-C reaches Chrome too, and half way through its own shutdown it can hang, so it is
+// killed outright. Passing execFile the signal would only send it a SIGTERM.
 const interrupted = new AbortController();
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => interrupted.abort());
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => interrupted.abort());
 
 const temp = await mkdtemp(path.join(os.tmpdir(), 'coding-cube-boot-'));
 const missing = new Set();
@@ -31,7 +35,9 @@ try {
   await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-keyout', key, '-out', cert]);
   server = https.createServer({ key: await readFile(key), cert: await readFile(cert) }, async (req, res) => {
     const { pathname } = new URL(req.url, DEFAULT_WEB_ORIGIN);
-    const file = path.join(dist, pathname === '/' ? 'index.html' : pathname);
+    // Pages serves privacy.html at /privacy and docs/index.html at /docs/.
+    const file = [pathname, `${pathname}.html`, `${pathname}/index.html`].map((each) => path.join(dist, each))
+      .find((each) => statSync(each, { throwIfNoEntry: false })?.isFile());
     try {
       const body = await readFile(file);
       res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' }).end(body);
@@ -41,9 +47,10 @@ try {
       res.writeHead(404).end();
     }
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  interrupted.signal.throwIfAborted();
 
-  const { stdout: dom, stderr, killed } = await run(chrome, [
+  const opening = run(chrome, [
     '--headless',
     '--dump-dom',
     '--virtual-time-budget=2000',
@@ -54,10 +61,13 @@ try {
     `--host-resolver-rules=MAP ${new URL(DEFAULT_WEB_ORIGIN).hostname}:443 127.0.0.1:${server.address().port}, MAP * ~NOTFOUND`,
     `--user-data-dir=${temp}`,
     `${DEFAULT_WEB_ORIGIN}/`,
-  ], { timeout: TIMEOUT, killSignal: 'SIGKILL', signal: interrupted.signal, maxBuffer: 32 * 1024 * 1024 }).catch((error) => {
-    if (error.killed && error.code === null) return error; // out of time, not interrupted
+  ], { timeout: TIMEOUT, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 });
+  interrupted.signal.addEventListener('abort', () => opening.child.kill('SIGKILL'));
+  const { stdout: dom, stderr, killed } = await opening.catch((error) => {
+    if (error.killed && error.code === null) return error; // out of time
     throw error;
   });
+  interrupted.signal.throwIfAborted();
 
   const terminals = dom.match(/class="xterm-helper-textarea"/g)?.length ?? 0;
   const demo = /<body[^>]*\bis-demo\b/.test(dom);

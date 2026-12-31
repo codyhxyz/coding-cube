@@ -188,8 +188,10 @@ async function assertComplete(html) {
   if (problems.length) throw new Error(`the build is incomplete:\n  ${[...new Set(problems)].join('\n  ')}`);
 }
 
+// Pages also serves privacy.html at /privacy and docs/index.html at /docs/.
 async function isShipped(route) {
-  return (await stat(path.join(dist, route)).catch(() => null))?.isFile() ?? false;
+  const found = await Promise.all([route, `${route}.html`, `${route}/index.html`].map((each) => stat(path.join(dist, each)).catch(() => null)));
+  return found.some((each) => each?.isFile());
 }
 
 async function files(directory) {
