@@ -343,6 +343,9 @@ a { color: inherit; text-underline-offset: 3px; }
 .xterm-screen,
 .xterm-viewport { height: 100%; }
 .xterm .xterm-viewport { scrollbar-width: thin; }
+/* xterm paints these black, over the glass the face already has. */
+.xterm .xterm-viewport,
+.xterm .xterm-scrollable-element { background-color: transparent !important; }
 
 /* The floor under the cube. It turns with the cube but does not tip with it. */
 .shadow {
