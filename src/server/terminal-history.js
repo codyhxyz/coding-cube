@@ -13,18 +13,26 @@ const FINISHED = /^\x1b(?:\[[^@-~]*[@-~]|[\]PX^_][^\x07\x18\x1a\x9c]*[\x07\x18\x
 
 export class TerminalHistory {
   #blocks = [];
+  // The newest chunks, joined into a block once there is a block's worth. Appending to a
+  // string instead leaves V8 a tree of every chunk: 190 MB for six histories typed out a
+  // character at a time, against 13.
+  #recent = [];
+  #recentLength = 0;
   #length = 0;
 
   push(chunk) {
-    const last = this.#blocks.length - 1;
-    if (last >= 0 && this.#blocks[last].length < BLOCK_SIZE) this.#blocks[last] += chunk;
-    else this.#blocks.push(chunk);
+    this.#recent.push(chunk);
+    this.#recentLength += chunk.length;
     this.#length += chunk.length;
+    if (this.#recentLength < BLOCK_SIZE) return;
+    this.#blocks.push(this.#recent.join(''));
+    this.#recent = [];
+    this.#recentLength = 0;
     while (this.#length > HISTORY_LIMIT && this.#blocks.length > 1) this.#dropOldest();
   }
 
   toString() {
-    return this.#blocks.join('');
+    return this.#blocks.join('') + this.#recent.join('');
   }
 
   // A replay has to begin between sequences, or the rest of one is printed as text. A

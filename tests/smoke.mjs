@@ -1493,6 +1493,7 @@ async function checkHerdrStateEndpoint() {
   const previousState = process.env.CODING_CUBE_TEST_HERDR_STATE;
   process.env.CODING_CUBE_TEST_HERDR_SOCKET = socketPath;
   process.env.CODING_CUBE_TEST_HERDR_STATE = statePath;
+  process.env.CODING_CUBE_TEST_NODE = process.execPath;
   let runtime;
 
   try {
@@ -1501,8 +1502,15 @@ async function checkHerdrStateEndpoint() {
 if [ "$1:$2:$3:$4" = "--session:default:status:server" ]; then
   printf 'status: running\\nsocket: %s\\n' "$CODING_CUBE_TEST_HERDR_SOCKET"
 elif [ "$1:$2:$3:$4" = "--session:default:api:snapshot" ]; then
+  if [ -e "$CODING_CUBE_TEST_HERDR_STATE.slow" ]; then sleep 0.7; fi
   cat "$CODING_CUBE_TEST_HERDR_STATE"
 elif [ "$#" = 2 ] && [ "$1:$2" = "--session:default" ]; then
+  if [ -e "$CODING_CUBE_TEST_HERDR_STATE.paints" ]; then exec "$CODING_CUBE_TEST_NODE" -e '
+    const paint = () => console.log("paint:" + process.stdout.rows + "x" + process.stdout.columns);
+    process.stdout.on("resize", paint);
+    process.stdin.on("data", (typed) => console.log("typed:" + String(typed).trim()));
+    paint();
+  '; fi
   printf 'window:%s\\033[?1049h\\n' "\${HERDR_ENV:-clean}"
   while IFS= read -r line; do printf 'echo:%s:size:%s\\n' "$line" "$(stty size)"; done
 else
@@ -1527,11 +1535,28 @@ fi
     const second = await openPty(wsBase, 2, 0);
     await second.waitFor('\x1b[?1049h\x1b[?7l');
     second.input('from-second\r');
-    await second.waitFor('echo:from-second:size:24 80');
-    await face.waitFor('echo:from-second:size:24 80');
+    await second.waitFor('echo:from-second');
+    await face.waitFor('echo:from-second');
     assert.doesNotMatch(second.text(), /window:clean|cube-probe/, 'a Herdr face keeps no history to replay');
     second.close();
     face.close();
+
+    // Herdr redraws only when its size changes. A device that joins while the gateway is
+    // still asking Herdr about its tabs, and says its size just once, must be drawn for
+    // anyway, and must not lose what was typed in the meantime.
+    await writeFile(`${statePath}.paints`, '');
+    const first = await openPty(wsBase, 3, 0);
+    await first.waitFor('paint:24x80');
+    await writeFile(`${statePath}.slow`, '');
+    runtime.terminalGrid.preparedAt = 0;
+    const joiner = await openPty(wsBase, 3, 0);
+    joiner.input('early\r');
+    await joiner.waitFor('paint:23x80');
+    await joiner.waitFor('paint:24x80');
+    await joiner.waitFor('typed:early');
+    await rm(`${statePath}.slow`);
+    joiner.close();
+    first.close();
 
     const seen = [];
     const stop = await watchHerdrState(executable, () => {}, () => {}, (message) => seen.push(message.event));
@@ -1822,7 +1847,7 @@ function checkTerminalHistory() {
       for (let at = 0; at < stream.length; at += size) history.push(stream.slice(at, at + size));
       const replay = String(history);
       assert.ok(stream.endsWith(replay), `${kind}: a replay is the end of what was printed`);
-      assert.ok(replay.length > HISTORY_LIMIT * 0.85 && replay.length <= HISTORY_LIMIT, `${kind}: history is bounded, kept ${replay.length}`);
+      assert.ok(replay.length > HISTORY_LIMIT * 0.85 && replay.length <= HISTORY_LIMIT + 64 * 1024, `${kind}: history is bounded, kept ${replay.length}`);
       const into = (stream.length - replay.length) % unit.length;
       assert.ok(into === 0 || into >= sequence.length, `${kind}: a replay started ${into} characters into a sequence`);
     }
@@ -1830,7 +1855,7 @@ function checkTerminalHistory() {
   const stuck = new TerminalHistory();
   stuck.push('\x1b]');
   for (let index = 0; index < 3000; index += 1) stuck.push('y'.repeat(1000));
-  assert.ok(String(stuck).length <= HISTORY_LIMIT, 'a sequence that never ends must not grow the history');
+  assert.ok(String(stuck).length <= HISTORY_LIMIT + 64 * 1024, 'a sequence that never ends must not grow the history');
 }
 
 function rejectsWebSocketOrigin(wsBase) {

@@ -31,10 +31,10 @@ export function herdrWindowEnv(env) {
 
 const ALT_SCREEN = '\x1b[?1049h';
 
-// What a second device needs before it can watch a window that is already open. The page
-// resizes a face by one row and back as it connects, and Herdr answers by redrawing the
-// whole screen and restating its mouse, paste and focus modes. The alternate screen and
-// autowrap it sets only once, as it starts (measured on 0.9.5), so they are restated here.
+// What a second device needs before it can watch a window that is already open. A resize
+// makes Herdr redraw the whole screen and restate its mouse, paste and focus modes. The
+// alternate screen and autowrap it sets only once, as it starts (measured on 0.9.5), so
+// they are restated here.
 export const HERDR_JOIN = `${ALT_SCREEN}\x1b[?7l`;
 
 const SETTLE_MS = 250;

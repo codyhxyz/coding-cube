@@ -99,12 +99,10 @@ function waitForHello(ws, attach) {
     settled = true;
     clearTimeout(timer);
     ws.off('message', onMessage);
-    // terminal-grid registers its own message listener inside attach(), so replay
-    // only once that listener exists and only if the attach actually succeeded.
-    attach(target?.face ?? null, target?.slot ?? null).then((session) => {
-      if (!session) return;
-      for (const [raw, isBinary] of pending) ws.emit('message', raw, isBinary);
-    });
+    // attach() is listening by the time it returns its promise, and holds what it hears
+    // until there is a terminal, so these keep their place ahead of whatever comes next.
+    attach(target?.face ?? null, target?.slot ?? null);
+    for (const [raw, isBinary] of pending) ws.emit('message', raw, isBinary);
   };
 
   const onMessage = (raw, isBinary) => {
