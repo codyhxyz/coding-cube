@@ -1,8 +1,9 @@
 import os from 'node:os';
 import pty from 'node-pty';
 import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isMissingCubeWorkspace, MAX_FACE_COUNT, readHerdrState } from './herdr-state.js';
-import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerWindow } from './herdr-window.js';
+import { HERDR_JOIN, HERDR_WINDOW_ARGS, herdrWindowEnv, steerWindow } from './herdr-window.js';
 import { chooseShell, repairDarwinPtyHelper, resolveExecutable } from './shell.js';
+import { TerminalHistory } from './terminal-history.js';
 
 const FACE_MIN = 0;
 // 0-based, so the last addressable face is the tenth — the AgentCore ceiling, not a
@@ -13,7 +14,6 @@ const SLOT_MIN = 0;
 // here has ever assumed one from the other.
 const SLOT_MAX = 3;
 const RESIZE_MAGIC = Buffer.from('CUBE');
-const HISTORY_LIMIT = 1_000_000;
 
 export class TerminalGrid {
   // provision: false is for a host that provisions the Face tabs itself before any face
@@ -98,7 +98,9 @@ export class TerminalGrid {
     // AgentCore the phantom client keeps /ping reporting a human at the keyboard.
     if (ws.readyState !== ws.OPEN) return null;
     const session = this.#getSession(face, slot, home);
-    if (session.history) send(ws, session.history);
+    // A second device on a face that is already open. A shell never redraws itself, so it
+    // is shown what was printed; a Herdr window redraws for it, see HERDR_JOIN.
+    if (session.clients.size) send(ws, session.history ? String(session.history) : HERDR_JOIN);
     session.clients.add(ws);
 
     ws.on('message', (raw, isBinary) => {
@@ -188,11 +190,11 @@ export class TerminalGrid {
       slot,
       pty: term,
       clients: new Set(),
-      history: '',
+      history: this.herdr ? null : new TerminalHistory(),
     };
 
     term.onData((chunk) => {
-      session.history = (session.history + chunk).slice(-HISTORY_LIMIT);
+      session.history?.push(chunk);
       for (const client of session.clients) {
         send(client, chunk);
       }

@@ -69,6 +69,7 @@ import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys } from '../src/server/herd
 import { browserOriginAllowed } from '../src/server/origin.js';
 import { createBusyTracker } from '../src/server/busy.js';
 import { createRuntime } from '../src/server/runtime.js';
+import { HISTORY_LIMIT, TerminalHistory } from '../src/server/terminal-history.js';
 import { createTailnetIdentity, parseServeIdentity, parseServeStatus, parseStatus, parseWhois } from '../src/server/tailscale.js';
 import { loadCloudToken, loadOrCreateToken, newToken, rotateToken, saveCloudToken } from '../src/server/token-store.js';
 import { qrBlock, qrModules } from '../src/cli/terminal-qr.js';
@@ -517,6 +518,8 @@ assert.ok(Math.hypot(...Object.values(dragVelocity(1000, 1000, 8))) - MAX_DRAG_A
 const dragSettled = integrateDamped(0, MAX_DRAG_ANGULAR_SPEED, SETTLE_SECONDS, DRAG_DAMPING);
 assert.ok(Math.abs(dragSettled.velocity - DRAG_STOP_SPEED) < 1e-10, 'drag inertia should settle in ten seconds by default');
 checkTwoInputSpace();
+
+checkTerminalHistory();
 
 const webOrigin = 'https://cube.example';
 const token = 'test-pairing-token';
@@ -1512,6 +1515,15 @@ fi
     await face.waitFor('echo:\x02g/Face 3:size:24 80');
     face.input('cube-probe\r');
     await face.waitFor('echo:cube-probe:size:24 80');
+    // A second device is put in the alternate screen with autowrap off, which Herdr says only
+    // as it starts, and is not sent the paints it missed: its resize makes Herdr redraw.
+    const second = await openPty(wsBase, 2, 0);
+    await second.waitFor('\x1b[?1049h\x1b[?7l');
+    second.input('from-second\r');
+    await second.waitFor('echo:from-second:size:24 80');
+    await face.waitFor('echo:from-second:size:24 80');
+    assert.doesNotMatch(second.text(), /window:clean|cube-probe/, 'a Herdr face keeps no history to replay');
+    second.close();
     face.close();
 
     const seen = [];
@@ -1819,12 +1831,45 @@ function openPty(wsBase, face, slot) {
         waitFor(needle, ms = 5000) {
           return waitForNeedle({ get buffer() { return buffer; }, waiters }, needle, ms);
         },
+        text() {
+          return buffer;
+        },
         close() {
           ws.close();
         },
       });
     });
   });
+}
+
+// A replay is the newest output, whole: bounded, and never starting partway through an
+// escape sequence, whose other half would be printed at the second device as text.
+function checkTerminalHistory() {
+  const kinds = {
+    colour: '\x1b[38;5;196m',
+    title: `\x1b]0;${'t'.repeat(120)}\x07`,
+    link: `\x1b]8;;https://example.com/${'u'.repeat(90)}\x1b\\`,
+    image: `\x1bPq${'#0~\n'.repeat(60)}\x1b\\`,
+    charset: '\x1b(B',
+  };
+  for (const [kind, sequence] of Object.entries(kinds)) {
+    const unit = `${sequence}é😀`;
+    // Chunks of a prime length walk the cut across every offset in the sequence.
+    for (const size of [997, 1021]) {
+      const history = new TerminalHistory();
+      const stream = unit.repeat(Math.ceil((HISTORY_LIMIT * 1.3) / unit.length));
+      for (let at = 0; at < stream.length; at += size) history.push(stream.slice(at, at + size));
+      const replay = String(history);
+      assert.ok(stream.endsWith(replay), `${kind}: a replay is the end of what was printed`);
+      assert.ok(replay.length > HISTORY_LIMIT * 0.85 && replay.length <= HISTORY_LIMIT, `${kind}: history is bounded, kept ${replay.length}`);
+      const into = (stream.length - replay.length) % unit.length;
+      assert.ok(into === 0 || into >= sequence.length, `${kind}: a replay started ${into} characters into a sequence`);
+    }
+  }
+  const stuck = new TerminalHistory();
+  stuck.push('\x1b]');
+  for (let index = 0; index < 3000; index += 1) stuck.push('y'.repeat(1000));
+  assert.ok(String(stuck).length <= HISTORY_LIMIT, 'a sequence that never ends must not grow the history');
 }
 
 function sizeFrame(cols, rows) {
