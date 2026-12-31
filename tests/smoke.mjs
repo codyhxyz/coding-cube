@@ -72,6 +72,7 @@ import { arrange, place, startMode } from '../public/app/startup.js';
 import { browserOriginAllowed } from '../src/server/origin.js';
 import { createBusyTracker } from '../src/server/busy.js';
 import { createRuntime } from '../src/server/runtime.js';
+import { HISTORY_LIMIT, TerminalHistory } from '../src/server/terminal-history.js';
 import { createTailnetIdentity, parseServeIdentity, parseServeStatus, parseStatus, parseWhois } from '../src/server/tailscale.js';
 import { loadCloudToken, loadOrCreateToken, newToken, rotateToken, saveCloudToken } from '../src/server/token-store.js';
 import { qrBlock, qrModules } from '../src/cli/terminal-qr.js';
@@ -522,6 +523,8 @@ assert.ok(Math.hypot(...Object.values(dragVelocity(1000, 1000, 8))) - MAX_DRAG_A
 const dragSettled = integrateDamped(0, MAX_DRAG_ANGULAR_SPEED, SETTLE_SECONDS, DRAG_DAMPING);
 assert.ok(Math.abs(dragSettled.velocity - DRAG_STOP_SPEED) < 1e-10, 'drag inertia should settle in ten seconds by default');
 checkTwoInputSpace();
+
+checkTerminalHistory();
 
 const webOrigin = 'https://cube.example';
 const token = 'test-pairing-token';
@@ -1604,6 +1607,7 @@ async function checkHerdrStateEndpoint() {
     await writeFile(windowPath, `
 process.stdin.setRawMode(true);
 process.stdout.write('window:' + (process.env.HERDR_ENV ?? 'clean') + '\\x1b[?1049h\\x1b[?2026h');
+process.stdout.on('resize', () => process.stdout.write('paint:' + process.stdout.rows + ' ' + process.stdout.columns + '\\n'));
 let line = '';
 process.stdin.on('data', (data) => {
   for (const key of String(data)) {
@@ -1622,6 +1626,7 @@ process.stdin.on('data', (data) => {
 if [ "$1:$2:$3:$4" = "--session:default:status:server" ]; then
   printf 'status: running\\nsocket: %s\\n' "$CODING_CUBE_TEST_HERDR_SOCKET"
 elif [ "$1:$2:$3:$4" = "--session:default:api:snapshot" ]; then
+  if [ -e "$CODING_CUBE_TEST_HERDR_STATE.slow" ]; then sleep 0.7; fi
   cat "$CODING_CUBE_TEST_HERDR_STATE"
 elif [ "$#" = 2 ] && [ "$1:$2" = "--session:default" ]; then
   exec ${JSON.stringify(process.execPath)} ${JSON.stringify(windowPath)}
@@ -1642,7 +1647,32 @@ fi
     await face.waitFor('echo:^Bg/Face 3:size:24 80');
     face.input('cube-probe\r');
     await face.waitFor('echo:cube-probe:size:24 80');
+    // A second device is put in the alternate screen with autowrap off, which Herdr says only
+    // as it starts, and is not sent the paints it missed: its resize makes Herdr redraw.
+    const second = await openPty(wsBase, 2, 0);
+    await second.waitFor('\x1b[?1049h\x1b[?7l');
+    second.input('from-second\r');
+    await second.waitFor('echo:from-second');
+    await face.waitFor('echo:from-second');
+    assert.doesNotMatch(second.buffer, /window:clean|cube-probe/, 'a Herdr face keeps no history to replay');
+    second.close();
     face.close();
+
+    // Herdr redraws only when its size changes. A device that joins while the gateway is
+    // still asking Herdr about its tabs, and says its size just once, must be drawn for
+    // anyway, and must not lose what was typed in the meantime.
+    const first = await openPty(wsBase, 3, 0);
+    await first.waitFor('echo:^Bg/Face 4:size:24 80');
+    await writeFile(`${statePath}.slow`, '');
+    runtime.terminalGrid.preparedAt = 0;
+    const joiner = await openPty(wsBase, 3, 0);
+    joiner.input('early\r');
+    await joiner.waitFor('paint:23 80');
+    await joiner.waitFor('paint:24 80');
+    await joiner.waitFor('echo:early');
+    await rm(`${statePath}.slow`);
+    joiner.close();
+    first.close();
 
     // The startup window's half: the tabs on offer, and a face opened on one of them.
     const offered = (await (await fetch(`${httpBase}/api/herdr/tabs`)).json()).tabs;
@@ -1653,6 +1683,10 @@ fi
     const plain = await openPty(wsBase, 0, 0, '&tab=shell');
     plain.input('echo "plain:$((40 + 2))"\r');
     await plain.waitFor('plain:42');
+    // It cannot redraw itself, Herdr host or not, so a second device is shown its history.
+    const plainToo = await openPty(wsBase, 0, 0, '&tab=shell');
+    await plainToo.waitFor('plain:42');
+    plainToo.close();
     assert.doesNotMatch(plain.buffer, /window:/, 'a plain shell never opens a Herdr window');
     plain.close();
 
@@ -1924,6 +1958,36 @@ function rawRequest(host, port, headers, path) {
     socket.on('close', () => resolve(response));
     socket.on('error', reject);
   });
+}
+
+// A replay is the newest output, whole: bounded, and never starting partway through an
+// escape sequence, whose other half would be printed at the second device as text.
+function checkTerminalHistory() {
+  const kinds = {
+    colour: '\x1b[38;5;196m',
+    title: `\x1b]0;${'t'.repeat(120)}\x07`,
+    link: `\x1b]8;;https://example.com/${'u'.repeat(90)}\x1b\\`,
+    image: `\x1bPq${'#0~\n'.repeat(60)}\x1b\\`,
+    charset: '\x1b(B',
+  };
+  for (const [kind, sequence] of Object.entries(kinds)) {
+    const unit = `${sequence}é😀`;
+    // Chunks of a prime length walk the cut across every offset in the sequence.
+    for (const size of [997, 1021]) {
+      const history = new TerminalHistory();
+      const stream = unit.repeat(Math.ceil((HISTORY_LIMIT * 1.3) / unit.length));
+      for (let at = 0; at < stream.length; at += size) history.push(stream.slice(at, at + size));
+      const replay = String(history);
+      assert.ok(stream.endsWith(replay), `${kind}: a replay is the end of what was printed`);
+      assert.ok(replay.length > HISTORY_LIMIT * 0.85 && replay.length <= HISTORY_LIMIT + 64 * 1024, `${kind}: history is bounded, kept ${replay.length}`);
+      const into = (stream.length - replay.length) % unit.length;
+      assert.ok(into === 0 || into >= sequence.length, `${kind}: a replay started ${into} characters into a sequence`);
+    }
+  }
+  const stuck = new TerminalHistory();
+  stuck.push('\x1b]');
+  for (let index = 0; index < 3000; index += 1) stuck.push('y'.repeat(1000));
+  assert.ok(String(stuck).length <= HISTORY_LIMIT + 64 * 1024, 'a sequence that never ends must not grow the history');
 }
 
 function rejectsWebSocketOrigin(wsBase) {

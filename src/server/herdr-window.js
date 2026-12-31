@@ -39,6 +39,12 @@ export function herdrWindowEnv(env) {
   return clean;
 }
 
+// What a second device needs before it can watch a window that is already open. A resize
+// makes Herdr redraw the whole screen and restate its mouse, paste and focus modes. The
+// alternate screen and autowrap it sets only once, as it starts (measured on 0.9.5), so
+// they are restated here.
+export const HERDR_JOIN = '\x1b[?1049h\x1b[?7l';
+
 // How a client shows it has taken a key, all measured on 0.9.5. It opens the alternate
 // screen at once but only connects to its server about 250 ms later, and a key typed in
 // between is lost: the prefix vanished and everything after it, Enter included, went into

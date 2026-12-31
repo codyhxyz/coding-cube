@@ -1,9 +1,10 @@
 import os from 'node:os';
 import pty from 'node-pty';
 import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isMissingCubeWorkspace, listHerdrTabs, locateTab, MAX_FACE_COUNT, readHerdrSnapshot, readHerdrState } from './herdr-state.js';
-import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow } from './herdr-window.js';
+import { HERDR_JOIN, HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow } from './herdr-window.js';
 import { PLAIN_SHELL } from '../../public/app/herdr.js';
 import { chooseShell, repairDarwinPtyHelper, resolveExecutable } from './shell.js';
+import { TerminalHistory } from './terminal-history.js';
 
 const FACE_MIN = 0;
 // 0-based, so the last addressable face is the tenth — the AgentCore ceiling, not a
@@ -14,7 +15,7 @@ const SLOT_MIN = 0;
 // here has ever assumed one from the other.
 const SLOT_MAX = 3;
 const RESIZE_MAGIC = Buffer.from('CUBE');
-const HISTORY_LIMIT = 1_000_000;
+const REDRAW_MS = 60;
 
 export class TerminalGrid {
   // provision: false is for a host that provisions the Face tabs itself before any face
@@ -111,55 +112,92 @@ export class TerminalGrid {
   async attach(faceValue, slotValue, ws, tab = null) {
     const face = normalizeInteger(faceValue, FACE_MIN, FACE_MAX);
     const slot = normalizeInteger(slotValue, SLOT_MIN, SLOT_MAX);
-    // Whatever the browser sends while its window is being found waits in the socket: its
-    // first frame is the terminal's size, and nothing is listening for it yet.
-    ws.pause();
-    const keys = await this.#aim(face, tab);
-    ws.resume();
-    // Aiming can take seconds, and a browser that gave up meanwhile has already fired
-    // 'close'. Joining now registers a listener that will never run: the PTY leaks, and in
-    // AgentCore the phantom client keeps /ping reporting a human at the keyboard.
-    if (ws.readyState !== ws.OPEN) return null;
-    const session = this.#getSession(face, slot, tab, keys);
-    if (session.history) send(ws, session.history);
-    session.clients.add(ws);
-
+    // Finding the window can take seconds, and the page sends its size and accepts typing
+    // from the moment it opens. What arrives before there is a terminal waits for it.
+    let session = null;
+    const early = [];
     ws.on('message', (raw, isBinary) => {
-      // A window typing its way home owns its keyboard for that half second; see
-      // steerWindow(). A resize still goes through — it is not input.
-      const steering = session.steer?.typing;
-      if (!isBinary) {
-        if (steering) return;
-        session.pty.write(String(raw));
-        return;
-      }
-
-      if (raw.length !== 8 || !raw.subarray(0, 4).equals(RESIZE_MAGIC)) {
-        if (steering) return;
-        session.pty.write(raw.toString('latin1'));
-        return;
-      }
-
-      const cols = raw.readUInt16BE(4);
-      const rows = raw.readUInt16BE(6);
-      if (cols < 20 || cols > 220 || rows < 8 || rows > 80) {
-        ws.close(1003, 'invalid terminal size');
-        return;
-      }
-
-      try {
-        session.pty.resize(cols, rows);
-      } catch (error) {
-        send(ws, `\r\n\x1b[31m${error.message}\x1b[0m\r\n`);
-      }
+      if (session) this.#receive(session, ws, raw, isBinary);
+      else early.push([raw, isBinary]);
     });
-
+    const keys = await this.#aim(face, tab);
+    // A browser that gave up meanwhile has already fired 'close'. Joining now registers a
+    // listener that will never run: the PTY leaks, and in AgentCore the phantom client keeps
+    // /ping reporting a human at the keyboard.
+    if (ws.readyState !== ws.OPEN) return null;
+    session = this.#getSession(face, slot, tab, keys);
+    const joining = session.clients.size > 0;
+    session.clients.add(ws);
     ws.on('close', () => {
       session.clients.delete(ws);
       if (!session.clients.size) this.#closeSession(session);
     });
+    // A second device on a face that is already open. A shell never redraws itself, so it
+    // is shown what was printed; a Herdr window is made to redraw.
+    if (joining) send(ws, session.history ? String(session.history) : HERDR_JOIN);
+    for (const [raw, isBinary] of early) this.#receive(session, ws, raw, isBinary);
+    if (joining && !session.history) this.#redraw(session);
 
     return { face, slot, sessionId: session.id };
+  }
+
+  #receive(session, ws, raw, isBinary) {
+    // A window typing its way home owns its keyboard for that half second; see
+    // steerWindow(). A resize still goes through — it is not input.
+    const steering = session.steer?.typing;
+    if (!isBinary) {
+      if (steering) return;
+      session.pty.write(String(raw));
+      return;
+    }
+
+    if (raw.length !== 8 || !raw.subarray(0, 4).equals(RESIZE_MAGIC)) {
+      if (steering) return;
+      session.pty.write(raw.toString('latin1'));
+      return;
+    }
+
+    const cols = raw.readUInt16BE(4);
+    const rows = raw.readUInt16BE(6);
+    if (cols < 20 || cols > 220 || rows < 8 || rows > 80) {
+      ws.close(1003, 'invalid terminal size');
+      return;
+    }
+
+    if (session.redraw) {
+      session.redraw = { cols, rows };
+      return;
+    }
+    try {
+      session.pty.resize(cols, rows);
+    } catch (error) {
+      send(ws, `\r\n\x1b[31m${error.message}\x1b[0m\r\n`);
+    }
+  }
+
+  // Herdr repaints everything and restates its mouse, paste and focus modes when its size
+  // changes, and at no other time a gateway can ask for. So: one row smaller and back, far
+  // enough apart that Herdr sees both. A size arriving in between is the one it goes back
+  // to; applied at once it could cancel the change before Herdr looked.
+  #redraw(session) {
+    if (session.redraw) return;
+    const { cols, rows } = session.pty;
+    session.redraw = { cols, rows };
+    try {
+      session.pty.resize(cols, rows - 1);
+    } catch {
+      // The client is already gone; onExit is about to close this session.
+    }
+    setTimeout(() => {
+      const size = session.redraw;
+      session.redraw = null;
+      if (this.sessions.get(session.id) !== session) return;
+      try {
+        session.pty.resize(size.cols, size.rows);
+      } catch {
+        // As above.
+      }
+    }, REDRAW_MS).unref();
   }
 
   closeAll() {
@@ -214,11 +252,12 @@ export class TerminalGrid {
       slot,
       pty: term,
       clients: new Set(),
-      history: '',
+      history: herdr ? null : new TerminalHistory(),
+      redraw: null,
     };
 
     term.onData((chunk) => {
-      session.history = (session.history + chunk).slice(-HISTORY_LIMIT);
+      session.history?.push(chunk);
       for (const client of session.clients) {
         send(client, chunk);
       }
