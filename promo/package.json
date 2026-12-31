@@ -1,0 +1,12 @@
+{
+  "name": "coding-cube-promo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "site": "node ../site/build.mjs",
+    "which": "node which.mjs",
+    "one": "node one.mjs",
+    "stills": "node stills.mjs"
+  },
+  "dependencies": { "playwright": "1.58.2" }
+}
