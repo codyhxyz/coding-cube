@@ -27,8 +27,9 @@ styles; `npm start` serves the same source unbundled. It finds its entry points 
 `index.html` and in `new Worker('/app/…')` calls, so neither needs
 listing, and fails on one it cannot recognise. `boot.mjs` then opens the result in headless
 Chrome under the hosted address, mapped to a local server, and fails unless the demo comes up
-with six terminals, nothing missing and no uncaught error; `npm run check` runs both. Set `CHROME` if yours is
-somewhere unusual.
+with nothing missing and no uncaught error: once with 3D turned off, when it has to have six
+terminals, and once with it on, when one canvas has to have taken them over. `npm run check`
+runs both. Set `CHROME` if yours is somewhere unusual.
 
 Functions are picked up from `site/functions/` automatically. To check they still compile
 without deploying:

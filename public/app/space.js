@@ -17,6 +17,7 @@ const FOCUS_ZOOM = 1.08;
 const DRAG_SAMPLE_TIMEOUT_MS = 80;
 const MIN_ZOOM = 0.72;
 const MAX_ZOOM = 1.42;
+const TURN_MS = 420;
 
 export function integrateDamped(position, velocity, seconds, damping = DAMPING) {
   const decay = Math.exp(-damping * seconds);
@@ -62,7 +63,10 @@ export class SpaceController {
     this.drag = null;
     this.frame = 0;
     this.settleSeconds = SETTLE_SECONDS;
-    this.zeroGravity = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.zeroGravity = !this.still;
+    this.turning = 0;
+    this.shown = null;
     this.windowActive = isPageActive();
     this.lastTick = Date.now();
     this.settleAt = this.lastTick + this.settleSeconds * 1000;
@@ -181,6 +185,9 @@ export class SpaceController {
         panelFace: startFace,
         second: null,
         pair: null,
+        // Upside down, turning the cube the other way is what follows the hand. Settled for
+        // the whole drag, so that one that goes over the top does not reverse under it.
+        side: this.#side(),
       };
       this.rig.classList.add('is-moving');
       document.body.classList.add('is-dragging');
@@ -206,10 +213,10 @@ export class SpaceController {
       this.drag.distance += Math.hypot(dx, dy) + Math.abs(spanDelta);
       if (this.drag.distance > 4) this.drag.moved = true;
 
-      this.rotation.y += dx * DRAG_SENSITIVITY;
+      this.rotation.y += dx * this.drag.side * DRAG_SENSITIVITY;
       this.rotation.x -= dy * DRAG_SENSITIVITY;
       if (dx || dy) {
-        this.drag.velocity = dragVelocity(dx, dy, time - this.drag.time);
+        this.drag.velocity = dragVelocity(dx * this.drag.side, dy, time - this.drag.time);
         this.drag.time = time;
       } else if (spanDelta) {
         this.drag.velocity = { x: 0, y: 0 };
@@ -314,7 +321,7 @@ export class SpaceController {
     if (!this.zeroGravity || this.inertia || (!dx && !dy)) return;
     const now = Date.now();
     this.#advance(now);
-    this.velocity.y += dx * strength;
+    this.velocity.y += dx * this.#side() * strength;
     this.velocity.x -= dy * strength;
     const speed = Math.hypot(this.velocity.x, this.velocity.y);
     if (speed > MAX_ANGULAR_SPEED) {
@@ -383,14 +390,50 @@ export class SpaceController {
     });
   }
 
-  #apply(animated = false) {
-    this.rig.style.transition = animated ? 'transform 420ms cubic-bezier(.2,.9,.2,1), filter 160ms ease' : 'filter 160ms ease';
-    this.rig.style.setProperty('--rx', `${this.rotation.x}deg`);
-    this.rig.style.setProperty('--ry', `${this.rotation.y}deg`);
-    this.rig.style.setProperty('--scale', String(this.zoom));
-    this.onMove(this.rotation);
-    if (!this.frame && !this.drag && !Math.hypot(this.velocity.x, this.velocity.y)) this.rig.classList.remove('is-moving');
+  #side() {
+    return Math.cos((this.rotation.x * Math.PI) / 180) < 0 ? -1 : 1;
   }
+
+  // Stepped here and not by a CSS transition: the browser runs those on a thread of its own,
+  // where the text drawn over the panels cannot follow.
+  #apply(animated = false) {
+    if (this.turning) cancelAnimationFrame(this.turning);
+    this.turning = 0;
+    const to = [this.rotation.x, this.rotation.y, this.zoom];
+    if (animated && !this.still) {
+      const from = this.shown;
+      let start;
+      const turn = (now) => {
+        start ??= now;
+        const progress = Math.min(1, (now - start) / TURN_MS);
+        const eased = easeOut(progress);
+        this.#show(progress < 1 ? from.map((value, i) => value + (to[i] - value) * eased) : to);
+        this.turning = progress < 1 ? requestAnimationFrame(turn) : 0;
+        this.rig.classList.toggle('is-moving', this.turning !== 0);
+      };
+      this.turning = requestAnimationFrame(turn);
+    } else this.#show(to);
+    this.onMove(this.rotation);
+    if (!this.turning && !this.frame && !this.drag && !Math.hypot(this.velocity.x, this.velocity.y)) this.rig.classList.remove('is-moving');
+  }
+
+  #show([x, y, zoom]) {
+    this.shown = [x, y, zoom];
+    this.rig.style.setProperty('--rx', `${x}deg`);
+    this.rig.style.setProperty('--ry', `${y}deg`);
+    this.rig.style.setProperty('--scale', String(zoom));
+  }
+}
+
+// cubic-bezier(.2, .9, .2, 1): find the point on the curve that is this far across.
+function easeOut(across) {
+  let [low, high] = [0, 1];
+  for (let i = 0; i < 20; i += 1) {
+    const t = (low + high) / 2;
+    if (0.6 * t * (1 - t) ** 2 + 0.6 * t * t * (1 - t) + t ** 3 < across) low = t;
+    else high = t;
+  }
+  return 2.7 * low * (1 - low) ** 2 + 3 * low * low * (1 - low) + low ** 3;
 }
 
 function inputPair(a, b) {

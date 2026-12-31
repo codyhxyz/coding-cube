@@ -890,32 +890,9 @@ function applyFaceCount(value, { persist = true } = {}) {
   rebuildTerminals();
 }
 
-// A face count change is the one moment the fleet's membership changes. TerminalFleet
-// builds its terminals once, from FACETS, inside start(), and exposes no way to add or
-// drop a single face — so the fleet is retired and rebuilt against the fresh panels.
-// That is lossless where it matters: the Herdr pane behind each face keeps running
-// whatever the browser does, and reattaching replays its screen.
-// ponytail: terminals.js should own this as fleet.sync(), so main.js need not reach
-// past the one-shot guard in start(). See the report accompanying this change.
 function rebuildTerminals() {
-  const wasAttached = fleet.attached;
-  // detach() is the safe way to drop the sockets: it clears entry.ws before closing,
-  // which is what makes the close handler treat each one as superseded rather than
-  // scheduling a reconnect into a terminal that is about to be thrown away.
-  fleet.detach();
-  for (const entry of fleet.entries.values()) {
-    entry.shell?.dispose();
-    entry.term.dispose();
-  }
-  fleet.entries.clear();
-  // The old host elements are gone from the DOM; start() re-observes the new ones.
-  fleet.resizeObserver.disconnect();
-  fleet.openCount = 0;
-  fleet.focusedFace = null;
-  fleet.started = false;
-  fleet.start();
+  fleet.rebuild();
   fleet.setWindowActive(isPageActive());
-  if (wasAttached) fleet.attach();
   lifecycle.update({ faces: 0 });
 }
 

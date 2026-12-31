@@ -523,6 +523,7 @@ assert.ok(Math.hypot(...Object.values(dragVelocity(1000, 1000, 8))) - MAX_DRAG_A
 const dragSettled = integrateDamped(0, MAX_DRAG_ANGULAR_SPEED, SETTLE_SECONDS, DRAG_DAMPING);
 assert.ok(Math.abs(dragSettled.velocity - DRAG_STOP_SPEED) < 1e-10, 'drag inertia should settle in ten seconds by default');
 checkTwoInputSpace();
+checkUpsideDown();
 
 checkTerminalHistory();
 
@@ -1857,6 +1858,69 @@ function checkTwoInputSpace() {
     else globalThis.matchMedia = previousMatchMedia;
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
+  }
+}
+
+// Turned over, a cube that kept its bearings would follow the hand backwards.
+function checkUpsideDown() {
+  const saved = Object.fromEntries(['document', 'matchMedia', 'window', 'requestAnimationFrame', 'cancelAnimationFrame'].map((name) => [name, globalThis[name]]));
+  let frames = [];
+  const styles = {};
+  Object.assign(globalThis, {
+    document: { hidden: false, hasFocus: () => true, body: { classList: classList() }, addEventListener() {} },
+    matchMedia: () => ({ matches: false }),
+    window: { addEventListener() {} },
+    requestAnimationFrame: (callback) => frames.push(callback),
+    cancelAnimationFrame: () => { frames = []; },
+  });
+  const frame = (now) => { for (const callback of frames.splice(0)) callback(now); };
+  try {
+    const space = new SpaceController({
+      viewport: { addEventListener() {} },
+      rig: { classList: classList(), querySelectorAll: () => [], style: { setProperty: (name, value) => { styles[name] = Number.parseFloat(value); } } },
+    });
+    space.bind();
+    space.setZeroGravity(false);
+    const drag = (moves, start) => {
+      space.rotation = { ...start };
+      let time = 0;
+      space.dragInput({ type: 'start', x: 0, y: 0, time });
+      const seen = moves.map(([x, y]) => {
+        space.dragInput({ type: 'move', x, y, time: (time += 16) });
+        return space.rotation.y;
+      });
+      space.dragInput({ type: 'cancel', time });
+      return seen.map((value, i) => Math.sign(value - (seen[i - 1] ?? start.y)));
+    };
+    assert.deepEqual(drag([[20, 0]], { x: -22, y: 0 }), [1], 'the right way up is as it always was');
+    assert.deepEqual(drag([[20, 0]], { x: 170, y: 0 }), [-1], 'upside down, the cube still follows the hand');
+    assert.deepEqual(drag([[20, 0]], { x: -340, y: 0 }), [1], 'and once right round, it is the right way up again');
+    assert.deepEqual(drag([[20, 0], [20, 400], [40, 400]], { x: 80, y: 0 }), [1, 0, 1], 'a drag over the top does not reverse under the hand');
+    space.setZeroGravity(true);
+    space.rotation = { x: 170, y: 0 };
+    space.dragInput({ type: 'start', x: 0, y: 0, time: 0 });
+    space.dragInput({ type: 'move', x: 40, y: 0, time: 16 });
+    space.dragInput({ type: 'end', time: 20 });
+    assert.ok(space.velocity.y < 0, 'a throw goes on the way it was going');
+
+    // A turn to a face is stepped with the page's frames, so that the text can keep up.
+    space.setZeroGravity(false);
+    space.rotation = { x: -22, y: 34 };
+    space.setZeroGravity(true);
+    space.setZeroGravity(false);
+    space.dragInput({ type: 'start', x: 0, y: 0, time: 0 });
+    space.dragInput({ type: 'move', x: 0, y: 0, time: 1 });
+    space.dragInput({ type: 'cancel', time: 2 });
+    space.focus(0);
+    frame(1000);
+    assert.deepEqual([styles['--rx'], styles['--ry']], [-22, 34], 'a turn starts from where the cube is');
+    frame(1105);
+    assert.ok(styles['--ry'] < 10 && styles['--ry'] > 0, `a quarter of the time is most of the way: ${styles['--ry']}`);
+    frame(1420);
+    assert.deepEqual([styles['--rx'], styles['--ry'], styles['--scale']], [-8, 0, 1.08]);
+    assert.equal(frames.length, 0, 'and then it is over');
+  } finally {
+    Object.assign(globalThis, saved);
   }
 }
 

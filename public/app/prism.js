@@ -3,10 +3,30 @@
 // and CSS's axes (y down, z towards the viewer).
 
 import { drumScale } from './facets.js';
-import { rotate, turn } from './orientation.js';
 
-/** `perspective: 3400px` in styles.css. */
-export const PERSPECTIVE = 3400;
+// Turns are quaternions, [x, y, z, w].
+const multiply = (a, b) => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+];
+
+/** A turn of `degrees` about an axis one long. */
+export function turn(axis, degrees) {
+  const half = (degrees * Math.PI) / 360;
+  return [...axis.map((value) => value * Math.sin(half)), Math.cos(half)];
+}
+
+/** The turn styles.css spells rotateX(x) rotateY(y), which is how facets.js stores a view. */
+export const fromView = ({ x, y }) => multiply(turn([1, 0, 0], x), turn([0, 1, 0], y));
+
+export function rotate([x, y, z, w], [a, b, c]) {
+  const tx = 2 * (y * c - z * b);
+  const ty = 2 * (z * a - x * c);
+  const tz = 2 * (x * b - y * a);
+  return [a + w * tx + y * tz - z * ty, b + w * ty + z * tx - x * tz, c + w * tz + x * ty - y * tx];
+}
 
 /**
  * One entry per facet: its width in cubes, the axes and centre that carry it into the
@@ -26,7 +46,6 @@ export function placeFaces(facets) {
       outline: wide ? capOutline(sides, facet.angle) : square,
       right: rotate(way, [1, 0, 0]),
       down: rotate(way, [0, 1, 0]),
-      normal,
       centre: normal.map((value) => value * (facet.cap ? 0.5 : apothem)),
     };
   });
@@ -41,29 +60,21 @@ function capOutline(sides, angle) {
   });
 }
 
-/** The face nearest the viewer. */
-export function nearestFace(places, q) {
-  return places.reduce((best, place) => (rotate(q, place.normal)[2] > rotate(q, best.normal)[2] ? place : best)).face;
-}
-
 /**
- * Column-major, from a face's outline coordinates to clip space. `scale` is the rig's
- * scale3d() and `push` its translateZ(-push). Depth is left at zero: a prism is convex, so
- * the faces that point at the viewer never cover one another.
+ * Column-major, from a face's outline coordinates to clip space. The rest is in CSS pixels:
+ * `cube` is a side's width with its scale3d() in it, `middle` and `vanishing` are heights in
+ * the canvas, of the rig's centre and of the perspective-origin. Both are half way across.
+ * Depth is left at zero: a prism is convex, so the faces that point at the viewer never
+ * cover one another.
  */
-export function faceMatrix(place, { turn: q, scale = 1, push = 0, cube }, { width, height, originY = 0.5 }) {
-  const size = cube * scale;
+export function faceMatrix(place, { turn: q, cube }, { width, height, middle, vanishing, perspective }) {
   const axis = (vector, length) => rotate(q, vector).map((value) => value * length);
-  const centre = axis(place.centre, size);
-  centre[2] -= push;
-  const columns = [axis(place.right, size * place.size), axis(place.down, size * place.size), [0, 0, 0], centre];
-  // CSS perspective about (50%, originY): a point at depth z is drawn P / (P - z) as far
-  // from that origin as it is laid out. The cube itself is centred in the canvas.
-  const lift = (0.5 - originY) * height;
+  const columns = [axis(place.right, cube * place.size), axis(place.down, cube * place.size), [0, 0, 0], axis(place.centre, cube)];
   return columns.flatMap(([x, y, z], index) => {
     const one = index === 3 ? 1 : 0;
-    const w = one - z / PERSPECTIVE;
-    return [(2 * x) / width, (-2 * (y + lift * one - lift * w)) / height, 0, w];
+    // A point at depth z is drawn P / (P - z) as far from the origin as it is laid out.
+    const w = one - z / perspective;
+    return [(2 * x) / width, w - (2 * (y + (middle - vanishing) * one + vanishing * w)) / height, 0, w];
   });
 }
 

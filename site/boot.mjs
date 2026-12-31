@@ -50,37 +50,22 @@ try {
   await once(server.listen(0, '127.0.0.1'), 'listening');
   interrupted.signal.throwIfAborted();
 
-  const opening = run(chrome, [
-    '--headless',
-    '--dump-dom',
-    '--virtual-time-budget=2000',
-    '--enable-logging=stderr',
-    '--no-first-run',
-    '--no-proxy-server',
-    '--ignore-certificate-errors',
-    `--host-resolver-rules=MAP ${new URL(DEFAULT_WEB_ORIGIN).hostname}:443 127.0.0.1:${server.address().port}, MAP * ~NOTFOUND`,
-    `--user-data-dir=${temp}`,
-    `${DEFAULT_WEB_ORIGIN}/`,
-  ], { timeout: TIMEOUT, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 });
-  interrupted.signal.addEventListener('abort', () => opening.child.kill('SIGKILL'));
-  const { stdout: dom, stderr, killed } = await opening.catch((error) => {
-    if (error.killed && error.code === null) return error; // out of time
-    throw error;
-  });
-  interrupted.signal.throwIfAborted();
-
-  const terminals = dom.match(/class="xterm-helper-textarea"/g)?.length ?? 0;
-  const demo = /<body[^>]*\bis-demo\b/.test(dom);
+  // One canvas shows the terminals, so a page with no 3D is the one that has six to count.
+  const flat = await visit('flat', '--disable-3d-apis');
+  const painted = await visit('painted', '--enable-unsafe-swiftshader');
+  const terminals = flat.dom.match(/class="xterm-helper-textarea"/g)?.length ?? 0;
   const problems = [
-    ...(killed ? [`timed out after ${TIMEOUT / 1000} s: the page never went idle`] : [
-      ...(terminals === MIN_FACE_COUNT ? [] : [`${terminals} of ${MIN_FACE_COUNT} terminals`]),
-      ...(demo ? [] : ['not in the demo a first visit gets (no is-demo on <body>)']),
+    ...(flat.killed || terminals === MIN_FACE_COUNT ? [] : [`${terminals} of ${MIN_FACE_COUNT} terminals without 3D`]),
+    ...(painted.killed || /<section class="rig[^"]*\bis-painted\b/.test(painted.dom) ? [] : ['the canvas did not take the terminals over']),
+    ...[flat, painted].flatMap(({ killed, dom, stderr }) => [
+      ...(killed ? [`timed out after ${TIMEOUT / 1000} s: the page never went idle`]
+        : /<body[^>]*\bis-demo\b/.test(dom) ? [] : ['not in the demo a first visit gets (no is-demo on <body>)']),
+      ...stderr.split('\n').filter((line) => /CONSOLE.*Uncaught/.test(line)),
     ]),
     ...[...missing].map((route) => `missing from the build: ${route}`),
-    ...stderr.split('\n').filter((line) => /CONSOLE.*Uncaught/.test(line)),
   ];
   if (problems.length) throw new Error(`the built page did not come up:\n  ${problems.join('\n  ')}`);
-  console.log(`Built page boots: ${terminals} terminals in the demo, nothing missing, no uncaught errors`);
+  console.log(`Built page boots: ${terminals} terminals in the demo, or a canvas of them, nothing missing, no uncaught errors`);
 } catch (error) {
   if (!interrupted.signal.aborted) throw error;
   console.error('boot check interrupted');
@@ -89,4 +74,27 @@ try {
   server?.close();
   server?.closeAllConnections();
   await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+async function visit(profile, flag) {
+  const opening = run(chrome, [
+    flag,
+    '--headless',
+    '--dump-dom',
+    '--virtual-time-budget=2000',
+    '--enable-logging=stderr',
+    '--no-first-run',
+    '--no-proxy-server',
+    '--ignore-certificate-errors',
+    `--host-resolver-rules=MAP ${new URL(DEFAULT_WEB_ORIGIN).hostname}:443 127.0.0.1:${server.address().port}, MAP * ~NOTFOUND`,
+    `--user-data-dir=${path.join(temp, profile)}`,
+    `${DEFAULT_WEB_ORIGIN}/`,
+  ], { timeout: TIMEOUT, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 });
+  interrupted.signal.addEventListener('abort', () => opening.child.kill('SIGKILL'));
+  const { stdout: dom, stderr, killed } = await opening.catch((error) => {
+    if (error.killed && error.code === null) return error; // out of time
+    throw error;
+  });
+  interrupted.signal.throwIfAborted();
+  return { dom, stderr, killed };
 }

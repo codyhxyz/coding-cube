@@ -1,15 +1,15 @@
 // What a grid on the cube is made of. A source is anything with
 //
 //   cols, rows
+//   background  what the whole of it is painted with first, or 0 for nothing
 //   read(put)   put(x, y, chars, width, fg, bg, style) for every cell that is not blank
-//   cursor()    { x, y, shape } or null
+//   cursor()    { x, y } or null
 //   onChange    called by the source after its cells change; the engine assigns it
 //   held        true while the cells are half way through a change, and not for showing
 //
 // Colours are packed 0xAABBGGRR, and 0 means the default.
 
 export const STYLE = { BOLD: 1, ITALIC: 2, UNDERLINE: 4, STRIKE: 8, OVERLINE: 16, DIM: 32 };
-export const CURSOR = { OUTLINE: 1, BAR: 2, UNDERLINE: 3 };
 
 const LONGEST_UPDATE_MS = 1000; // xterm's own limit on a program that never finishes one
 
@@ -33,13 +33,13 @@ export function palette(theme) {
 export function xtermSource(term, theme) {
   const colours = palette(theme);
   const foreground = hex(theme.foreground);
-  // Only inverse video paints this: a default background is left to the glass behind it.
   const background = hex(theme.background);
   const ink = (rgb, indexed, value, brighten) => (rgb ? pack(value) : indexed ? colours[brighten && value < 8 ? value + 8 : value] : 0);
   let overdue = false;
   let deadline = 0;
   const source = {
     onChange: () => {},
+    background,
     get held() { return term.modes.synchronizedOutputMode && !overdue; },
     get cols() { return term.cols; },
     get rows() { return term.rows; },
@@ -76,9 +76,10 @@ export function xtermSource(term, theme) {
       const { cursorX, cursorY, baseY, viewportY } = term.buffer.active;
       const y = baseY + cursorY - viewportY;
       // Not in the public API, and there is no other way to know it for a terminal that hid
-      // its cursor before this was looking.
-      if (term._core.coreService.isCursorHidden || y >= term.rows) return null;
-      return { x: Math.min(cursorX, term.cols - 1), y, shape: CURSOR.OUTLINE };
+      // its cursor before this was looking. xterm shows none until a terminal is first used.
+      const { isCursorHidden, isCursorInitialized } = term._core.coreService;
+      if (isCursorHidden || !isCursorInitialized || y >= term.rows) return null;
+      return { x: Math.min(cursorX, term.cols - 1), y };
     },
     dispose() {
       clearTimeout(deadline);
@@ -94,6 +95,8 @@ export function xtermSource(term, theme) {
   };
   const started = (params) => {
     if (params.includes(2026)) {
+      // The last one never ended. That is no reason to show this one half drawn.
+      if (overdue) [deadline, overdue] = [0, false];
       deadline ||= setTimeout(() => {
         overdue = true;
         changed();
@@ -127,35 +130,4 @@ export function xtermSource(term, theme) {
     term.onResize(changed),
   ];
   return source;
-}
-
-/** A grid fed whole rows, for a gateway that sends changed rows instead of terminal output. */
-export function rowSource({ cols, rows }) {
-  const lines = Array.from({ length: rows }, () => []);
-  let cursor = null;
-  return {
-    cols,
-    rows,
-    onChange: () => {},
-    /** `cells` run left to right: { chars, width = 1, fg, bg = 0, style = 0 }. */
-    setRow(y, cells) {
-      if (!lines[y]) throw new RangeError(`row ${y} is outside a grid of ${rows}`);
-      lines[y] = cells;
-      this.onChange();
-    },
-    setCursor(next) {
-      cursor = next;
-      this.onChange();
-    },
-    read(put) {
-      lines.forEach((cells, y) => {
-        let x = 0;
-        for (const { chars, width = 1, fg, bg = 0, style = 0 } of cells) {
-          put(x, y, chars, width, fg, bg, style);
-          x += width;
-        }
-      });
-    },
-    cursor: () => cursor,
-  };
 }

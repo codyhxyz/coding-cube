@@ -24,9 +24,6 @@
   /* The cube. */
   --cube: min(60vmin, 580px);
   --half: calc(var(--cube) / 2);
-  --rx: -22deg;
-  --ry: 34deg;
-  --scale: 1;
   --face-opacity: 1;
 
   font-family: Rubik, ui-sans-serif, system-ui, sans-serif;
@@ -196,6 +193,12 @@ a { color: inherit; text-underline-offset: 3px; }
   touch-action: none;
 }
 
+/* Where the cube is turned to. Registered so that they are not inherited: they change on
+   every frame, and each change used to restyle everything on every face. */
+@property --rx { syntax: "<angle>"; inherits: false; initial-value: -22deg; }
+@property --ry { syntax: "<angle>"; inherits: false; initial-value: 34deg; }
+@property --scale { syntax: "<number>"; inherits: false; initial-value: 1; }
+
 /* A prism, not a cube: --sides side panels around the vertical axis plus two caps.
    Four sides is the square prism the product shipped with, and every number below is
    written so that at four sides it resolves to exactly what the cube always used. */
@@ -320,6 +323,12 @@ a { color: inherit; text-underline-offset: 3px; }
 .xterm-viewport { height: 100%; }
 .xterm { width: 100%; user-select: text; }
 .xterm .xterm-viewport { scrollbar-width: thin; }
+
+/* The text of every face but the one in use. stage.js lays it over the whole window. */
+.viewport > canvas { position: absolute; pointer-events: none; }
+.is-painted .panel:not(.is-focused) .xterm { display: none; }
+/* With no terminal inside, a face is one flat picture, and one layer to turn, not three. */
+.is-painted .panel:not(.is-focused) { transform-style: flat; }
 
 /* ---- Sheets ---- */
 

@@ -3,11 +3,24 @@ import { isPageActive } from './activity.js';
 import { createOriginTransport } from './transport.js';
 import { accessoryKeyInput, commandKeyInput, commandPromptDirection, ctrlCode, promptLine } from './terminal-keys.js';
 import { createLocalShell } from './local-shell.js';
-import { FitAddon } from '/vendor/addon-fit.mjs';
 import { WebglAddon } from '/vendor/addon-webgl.mjs';
 import { Terminal } from '/vendor/xterm.mjs';
+import { xtermSource } from './cells.js';
+import { cellSize } from './cube-canvas.js';
 import { FACETS } from './facets.js';
+import { createStage } from './stage.js';
 
+const FONT = {
+  family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+  size: 12,
+  lineHeight: 1.12,
+};
+const SCROLLBAR = 14; // xterm lays it over the last of the width
+
+// One canvas shows the text of every face, read from its terminal's buffer (stage.js). Only
+// the face in use is opened as a real xterm, in its panel under its place on the canvas, and
+// it is hidden again on the way out. So a face at rest costs the page no elements, no WebGL
+// context and no layer, however many of them there are.
 export class TerminalFleet {
   // The transport is what a face is actually plugged into: today's loopback/Tailscale
   // WebSocket, or an AgentCore shell. It owns opening a face and encoding a resize,
@@ -16,7 +29,6 @@ export class TerminalFleet {
     this.slot = slot;
     this.transport = transport || createOriginTransport();
     this.entries = new Map();
-    this.resizeObserver = new ResizeObserver(() => this.fitAll());
     this.onConnection = onConnection;
     this.onCtrlChange = onCtrlChange;
     this.commands = commands;
@@ -59,19 +71,26 @@ export class TerminalFleet {
   start() {
     if (this.started) return;
     this.started = true;
+    this.stage ??= createStage({
+      rig: document.getElementById('rig'),
+      font: FONT,
+      cursor: '#64c7e8',
+      onFit: () => this.fitAll(),
+      onChange: () => this.#settle(),
+    });
+    this.stage.setFacets();
     for (const facet of FACETS) {
       const host = document.getElementById(`terminal-${facet.face}`);
-      if (!host) continue;
-
+      const theme = terminalTheme(facet);
       const term = new Terminal({
         cursorBlink: true,
         convertEol: true,
         scrollback: 5000,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-        fontSize: 12,
-        lineHeight: 1.12,
+        fontFamily: FONT.family,
+        fontSize: FONT.size,
+        lineHeight: FONT.lineHeight,
         allowTransparency: true,
-        theme: terminalTheme(facet),
+        theme,
       });
 
       const prompts = new Set();
@@ -95,45 +114,61 @@ export class TerminalFleet {
         return false;
       });
 
-      const fit = new FitAddon();
-      term.loadAddon(fit);
-      term.open(host);
-      unscalePointer(host);
-      this.#armStickyCtrl(term);
-
-      try {
-        const webgl = new WebglAddon();
-        webgl.onContextLoss(() => webgl.dispose());
-        term.loadAddon(webgl);
-      } catch (error) {
-        console.warn(`WebGL renderer unavailable for ${facet.name}; using xterm fallback`, error);
-      }
-      const entry = { facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null };
+      // To xterm a transparent background is black that is not there.
+      const source = xtermSource(term, { ...theme, background: '#000000' });
+      const entry = { facet, host, term, source, webgl: null, drawn: null, inUse: false, ws: null, failures: 0, openedAt: 0, shell: null };
       this.entries.set(facet.face, entry);
-      this.resizeObserver.observe(host);
+      if (this.stage.plain) this.#open(entry);
+      this.#fit(entry);
       if (this.attached && isPageActive()) this.#connect(entry);
       else this.#openLocalShell(entry);
     }
+    this.#settle();
   }
 
   focus(face) {
     const entry = this.entries.get(face);
     if (!entry) return;
+    this.entries.get(this.focusedFace)?.term.blur();
     this.focusedFace = face;
+    this.#open(entry);
     // Synchronous, inside the tap gesture: iOS only raises the soft keyboard
     // for a focus() that still carries user activation.
     entry.term.focus();
+    this.#settle();
     setTimeout(() => {
-      entry.fit.fit();
+      if (this.focusedFace !== face) return;
+      this.#fit(entry);
       entry.term.focus();
-      this.#sendSize(entry);
     }, 180);
   }
 
   blur() {
     this.entries.get(this.focusedFace)?.term.blur();
     this.focusedFace = null;
+    this.#settle();
     this.setCtrlArmed(false);
+  }
+
+  /** The faces changed. Whatever runs behind each one goes on running, and attaching again
+      replays its screen. */
+  rebuild() {
+    const wasAttached = this.attached;
+    // detach() clears entry.ws before closing, so no close handler takes this for a lost
+    // connection and reopens it into a terminal that is about to be thrown away.
+    this.detach();
+    for (const entry of this.entries.values()) {
+      this.#putDown(entry);
+      entry.shell?.dispose();
+      entry.source.dispose();
+      entry.term.dispose();
+    }
+    this.entries.clear();
+    this.openCount = 0;
+    this.focusedFace = null;
+    this.started = false;
+    this.start();
+    if (wasAttached) this.attach();
   }
 
   sendKey(name) {
@@ -163,14 +198,7 @@ export class TerminalFleet {
   }
 
   fitAll() {
-    for (const entry of this.entries.values()) {
-      try {
-        entry.fit.fit();
-        this.#sendSize(entry);
-      } catch {
-        // Hidden or not yet laid out.
-      }
-    }
+    for (const entry of this.entries.values()) this.#fit(entry);
   }
 
   setWindowActive(active) {
@@ -178,6 +206,88 @@ export class TerminalFleet {
       entry.term.options.cursorBlink = active;
       if (this.attached && active && !entry.ws) this.#connect(entry);
     }
+  }
+
+  // Laid out from the panel, open or not, so that the canvas and a real xterm put every
+  // character in the same place. Computed styles, because offsetLeft and the like are
+  // rounded, and a rounded origin is text that jumps when the one takes over from the other.
+  #fit(entry) {
+    const { host, term } = entry;
+    const [surface, panel] = [getComputedStyle(host), getComputedStyle(host.parentElement)];
+    const sum = (style, ...properties) => properties.reduce((total, property) => total + Number.parseFloat(style[property]), 0);
+    const snap = (value) => Math.round(value * devicePixelRatio) / devicePixelRatio;
+    const x = sum(panel, 'borderLeftWidth', 'paddingLeft');
+    const y = sum(panel, 'borderTopWidth', 'paddingTop', 'gridTemplateRows', 'rowGap');
+    const [width, height] = [sum(surface, 'width'), sum(surface, 'height')];
+    const border = sum(surface, 'borderLeftWidth');
+    entry.glass = { x: x + border, y: y + border, width: width - 2 * border, height: height - 2 * border };
+    entry.at = { x: snap(x + border + sum(surface, 'paddingLeft')), y: snap(y + border + sum(surface, 'paddingTop')) };
+    // What xterm's own fit addon makes of it, padding and all. The size of a cell is private,
+    // and xterm's plain renderer, unlike its WebGL one, does not round it to whole pixels.
+    const cell = this.stage.plain ? term._core._renderService.dimensions.css.cell : cellSize(FONT);
+    const cols = Math.max(2, Math.floor((width - SCROLLBAR) / cell.width));
+    const rows = Math.max(1, Math.floor(height / cell.height));
+    if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
+    this.#sendSize(entry);
+    this.#paint(entry);
+  }
+
+  #paint({ facet, host, glass, at, source, inUse }) {
+    const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(host.parentElement);
+    const reach = outlineStyle === 'none' ? 0 : Number.parseFloat(outlineWidth) + Number.parseFloat(outlineOffset);
+    this.stage.setFace(facet.face, { glass, reach, grids: inUse ? [] : [{ source, ...at }] });
+  }
+
+  // Which terminals are shown in their panels, and which by the canvas.
+  #settle() {
+    for (const entry of this.entries.values()) {
+      if (this.stage.plain || this.stage.through || entry.facet.face === this.focusedFace) {
+        this.#open(entry);
+        this.#pickUp(entry);
+      } else this.#putDown(entry);
+    }
+  }
+
+  #open({ term, host }) {
+    if (term.element) return;
+    term.open(host);
+    unscalePointer(host);
+    this.#armStickyCtrl(term);
+  }
+
+  // The canvas keeps the text until xterm has drawn its own, so there is no gap between.
+  #pickUp(entry) {
+    const { term, facet } = entry;
+    if (this.stage.plain || entry.drawn) return;
+    entry.drawn = term.onRender(() => {
+      entry.drawn.dispose();
+      entry.inUse = true;
+      this.#paint(entry);
+    });
+    this.#paint(entry);
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+      entry.webgl = webgl;
+    } catch (error) {
+      console.warn(`WebGL renderer unavailable for ${facet.name}; using xterm fallback`, error);
+    }
+  }
+
+  #putDown(entry) {
+    if (!entry.drawn) return;
+    entry.drawn.dispose();
+    if (entry.webgl) {
+      // The addon leaves its context for the garbage collector. A browser allows sixteen, and
+      // takes the oldest when there are more, which is the one all the other faces are on.
+      const canvases = [...entry.term.element.querySelectorAll('canvas')];
+      entry.webgl.dispose();
+      for (const canvas of canvases) canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+    [entry.drawn, entry.webgl] = [null, null];
+    entry.inUse = false;
+    this.#paint(entry);
   }
 
   // A soft keyboard has no Ctrl, so the accessory row arms it and the next
