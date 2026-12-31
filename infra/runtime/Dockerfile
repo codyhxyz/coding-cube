@@ -45,10 +45,10 @@ RUN curl -fsSL -o /tmp/node.tar.xz \
 WORKDIR /opt/coding-cube
 COPY package.json package-lock.json ./
 
-# node-pty publishes no linux prebuild, so this is a real node-gyp compile:
-# src/unix/pty.cc includes <pty.h> and the target links -lutil, which is why the
-# base has to be glibc rather than musl. build_from_source also makes node-pty's
-# own prebuild script delete the 58 MB of darwin/win32 binaries we cannot use.
+# build_from_source makes this a real node-gyp compile rather than node-pty's linux
+# prebuild: src/unix/pty.cc includes <pty.h> and the target links -lutil, which is why
+# the base has to be glibc rather than musl. It also makes node-pty's own prebuild
+# script delete the prebuilt binaries for every platform, which we do not use.
 # The require() is a smoke test — a failed compile otherwise only surfaces in
 # production as a WebSocket close 1011.
 RUN npm_config_build_from_source=true npm ci --omit=dev --no-audit --no-fund \
