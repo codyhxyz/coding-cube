@@ -1,7 +1,7 @@
 import os from 'node:os';
 import pty from 'node-pty';
 import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isMissingCubeWorkspace, listHerdrTabs, locateTab, MAX_FACE_COUNT, readHerdrSnapshot, readHerdrState } from './herdr-state.js';
-import { HERDR_JOIN, HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow } from './herdr-window.js';
+import { HERDR_JOIN, HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow, windowSize } from './herdr-window.js';
 import { PLAIN_SHELL } from '../../public/app/herdr.js';
 import { chooseShell, repairDarwinPtyHelper, resolveExecutable } from './shell.js';
 import { TerminalHistory } from './terminal-history.js';
@@ -14,6 +14,10 @@ const SLOT_MIN = 0;
 // Faces x slots is the addressable grid; the two bounds are independent and nothing
 // here has ever assumed one from the other.
 const SLOT_MAX = 3;
+// How much a browser may send before its terminal exists. Typing and a paste fit; each
+// message also counts for what it costs to hold, or a million tiny ones would pass.
+const EARLY_LIMIT = 1024 * 1024;
+const EARLY_MESSAGE_COST = 256;
 const RESIZE_MAGIC = Buffer.from('CUBE');
 const REDRAW_MS = 60;
 
@@ -116,9 +120,21 @@ export class TerminalGrid {
     // from the moment it opens. What arrives before there is a terminal waits for it.
     let session = null;
     const early = [];
+    let held = 0;
     ws.on('message', (raw, isBinary) => {
-      if (session) this.#receive(session, ws, raw, isBinary);
-      else early.push([raw, isBinary]);
+      if (session) {
+        this.#receive(session, ws, raw, isBinary);
+        return;
+      }
+      if (held > EARLY_LIMIT) return;
+      held += raw.length + EARLY_MESSAGE_COST;
+      early.push([raw, isBinary]);
+      if (held <= EARLY_LIMIT) return;
+      // Part of what was typed is worse than none of it, so nothing is delivered. The page
+      // shows the reason and reconnects.
+      early.length = 0;
+      console.error(`face ${face + 1} closed: over ${EARLY_LIMIT} bytes arrived before its terminal opened`);
+      ws.close(1013, 'too much input before the terminal opened');
     });
     const keys = await this.#aim(face, tab);
     // A browser that gave up meanwhile has already fired 'close'. Joining now registers a
@@ -164,15 +180,18 @@ export class TerminalGrid {
       return;
     }
 
-    if (session.redraw) {
-      session.redraw = { cols, rows };
-      return;
-    }
+    session.size = { cols, rows };
+    if (session.redraw) return;
     try {
-      session.pty.resize(cols, rows);
+      this.#fit(session);
     } catch (error) {
       send(ws, `\r\n\x1b[31m${error.message}\x1b[0m\r\n`);
     }
+  }
+
+  #fit(session) {
+    const { cols, rows } = windowSize(session.steer, session.size);
+    session.pty.resize(cols, rows);
   }
 
   // Herdr repaints everything and restates its mouse, paste and focus modes when its size
@@ -182,18 +201,17 @@ export class TerminalGrid {
   #redraw(session) {
     if (session.redraw) return;
     const { cols, rows } = session.pty;
-    session.redraw = { cols, rows };
+    session.redraw = true;
     try {
       session.pty.resize(cols, rows - 1);
     } catch {
       // The client is already gone; onExit is about to close this session.
     }
     setTimeout(() => {
-      const size = session.redraw;
-      session.redraw = null;
+      session.redraw = false;
       if (this.sessions.get(session.id) !== session) return;
       try {
-        session.pty.resize(size.cols, size.rows);
+        this.#fit(session);
       } catch {
         // As above.
       }
@@ -240,10 +258,11 @@ export class TerminalGrid {
 
     // A whole Herdr client, not `terminal attach` to one pane: the face is a window with
     // the session's sidebar, tabs and splits in it, and every window keeps its own place.
+    const size = { cols: 90, rows: 28 };
     const term = pty.spawn(
       herdr || this.shell,
       herdr ? HERDR_WINDOW_ARGS : [],
-      { name: 'xterm-256color', cols: 90, rows: 28, cwd: this.cwd, env },
+      { name: 'xterm-256color', ...size, cwd: this.cwd, env },
     );
 
     const session = {
@@ -253,7 +272,8 @@ export class TerminalGrid {
       pty: term,
       clients: new Set(),
       history: herdr ? null : new TerminalHistory(),
-      redraw: null,
+      size,
+      redraw: false,
     };
 
     term.onData((chunk) => {
@@ -271,6 +291,14 @@ export class TerminalGrid {
           return () => subscription.dispose();
         },
         write: (keys) => term.write(keys),
+        onDone: () => {
+          if (session.redraw) return;
+          try {
+            this.#fit(session);
+          } catch {
+            // The client is already gone; onExit is about to close this session.
+          }
+        },
       });
     }
 

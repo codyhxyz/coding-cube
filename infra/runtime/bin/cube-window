@@ -25,7 +25,7 @@ async function main() {
   const { createRequire } = await import('node:module');
   const { StringDecoder } = await import('node:string_decoder');
   const pty = createRequire(`${ROOT}/package.json`)('node-pty');
-  const { HERDR_WINDOW_ARGS, herdrWindowEnv, steerWindow } = await import(`${ROOT}/src/server/herdr-window.js`);
+  const { HERDR_WINDOW_ARGS, herdrWindowEnv, steerWindow, windowSize } = await import(`${ROOT}/src/server/herdr-window.js`);
 
   const size = () => ({ cols: process.stdout.columns || 90, rows: process.stdout.rows || 28 });
   const { cols, rows } = size();
@@ -48,14 +48,15 @@ async function main() {
   });
   process.stdin.resume();
   child.onData((data) => process.stdout.write(data));
-  process.stdout.on('resize', () => {
-    const next = size();
+  const fit = () => {
+    const next = windowSize(steer, size());
     try {
       child.resize(next.cols, next.rows);
     } catch {
       // The client is already gone; onExit is about to end this process.
     }
-  });
+  };
+  process.stdout.on('resize', fit);
 
   steer = steerWindow(face - 1, {
     onData: (listener) => {
@@ -63,7 +64,9 @@ async function main() {
       return () => subscription.dispose();
     },
     write: (keys) => child.write(keys),
+    onDone: fit,
   });
+  fit();
 
   child.onExit(({ exitCode, signal }) => {
     if (process.stdin.isTTY) process.stdin.setRawMode(false);

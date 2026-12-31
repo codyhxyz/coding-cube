@@ -67,7 +67,7 @@ import {
   locateTab,
   watchHerdrState,
 } from '../src/server/herdr-state.js';
-import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow } from '../src/server/herdr-window.js';
+import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow, windowSize } from '../src/server/herdr-window.js';
 import { arrange, place, startMode } from '../public/app/startup.js';
 import { browserOriginAllowed } from '../src/server/origin.js';
 import { createBusyTracker } from '../src/server/busy.js';
@@ -743,6 +743,7 @@ try {
   }
 
   await rejectsWebSocketOrigin(wsBase);
+  await checkHelloOrder(wsBase);
   const slot0 = await openPty(wsBase, 0, 0);
   const slot1 = await openPty(wsBase, 0, 1);
   const face4 = await openPty(wsBase, 4, 2);
@@ -1152,15 +1153,17 @@ async function checkSteering() {
   const steer = (keys) => {
     const typed = [];
     let say;
+    let finished = 0;
     const control = steerWindow(0, {
       onData: (listener) => {
         say = listener;
         return () => { say = () => {}; };
       },
       write: (key) => typed.push(key),
+      onDone: () => { finished += 1; },
       keys,
     });
-    return { typed, control, say: (text) => say(text) };
+    return { typed, control, say: (text) => say(text), finished: () => finished };
   };
   const keys = steerToPane({ paneId: 'w1:p1', above: 2 });
   assert.deepEqual(keys, ['\x02', 'g', '/', 'w1:p1', '\x1b[B', '\x1b[B', '\r'], 'an exact tab is found by pane id, past the rows that only share its prefix');
@@ -1190,6 +1193,39 @@ async function checkSteering() {
   assert.equal(window.typed[3], '/', 'the search starts once the picker has the keyboard, however its title was cut up');
   window.control.stop();
   assert.equal(window.control.typing, false, 'a stopped steer gives the keyboard back');
+
+  // Herdr has no picker in 10 rows, a phone on its side, so the window is taller until it
+  // has been to its tab: until Herdr has drawn again after Enter, not when Enter is typed.
+  const short = steer(['\x02', 'g', '/', 'Face 1', '\r']);
+  const rows = () => windowSize(short.control, { cols: 28, rows: 10 }).rows;
+  assert.equal(rows(), 12, 'a short window is made tall enough for the picker');
+  assert.deepEqual(windowSize(short.control, { cols: 80, rows: 24 }), { cols: 80, rows: 24 }, 'any other is left alone');
+  short.say('\x1b[?2026h');
+  await waitUntil(() => short.typed.length === 1);
+  short.say('\x1b[>31u');
+  await waitUntil(() => short.typed.length === 2);
+  short.say('Go to');
+  await waitUntil(() => short.typed.at(-1) === '\r');
+  assert.equal(rows(), 12, 'Enter still has to reach the picker');
+  short.say('\x1b[?2026h');
+  assert.equal(rows(), 10, 'then it is the size of the phone');
+  assert.equal(short.finished(), 1, 'and the caller is told to say so to Herdr');
+
+  // A prefix with no picker after it leaves Herdr taking no typing until Escape.
+  const deaf = steer(['\x02', 'g', '/', 'Face 1', '\r']);
+  const errors = [];
+  const previousError = console.error;
+  console.error = (message) => errors.push(message);
+  try {
+    deaf.say('\x1b[?2026h');
+    await waitUntil(() => deaf.typed.length === 1);
+    deaf.say('\x1b[>31u');
+    await waitUntil(() => deaf.finished() === 1, 5000);
+  } finally {
+    console.error = previousError;
+  }
+  assert.deepEqual(deaf.typed, ['\x02', 'g', '\x1b'], 'a steer that gives up takes Herdr out of prefix mode');
+  assert.match(errors.join(), /Go to picker/, 'and says what went wrong');
 }
 
 function checkStartup() {
@@ -1613,6 +1649,7 @@ process.stdin.on('data', (data) => {
   for (const key of String(data)) {
     if (key === '\\r') {
       process.stdout.write('echo:' + line.replace('\\x02', '^B') + ':size:' + process.stdout.rows + ' ' + process.stdout.columns + '\\n');
+      process.stdout.write('\\x1b[?2026h');
       line = '';
       continue;
     }
@@ -1670,9 +1707,26 @@ fi
     await joiner.waitFor('paint:23 80');
     await joiner.waitFor('paint:24 80');
     await joiner.waitFor('echo:early');
-    await rm(`${statePath}.slow`);
     joiner.close();
     first.close();
+    // That wait holds what a browser sends, up to a point.
+    runtime.terminalGrid.preparedAt = 0;
+    const flood = new WebSocket(`${wsBase}/ws/pty?face=4&slot=0`);
+    let refused = null;
+    flood.on('close', (code) => { refused = code; });
+    await new Promise((resolve, reject) => flood.once('open', resolve).once('error', reject));
+    const errors = [];
+    const previousError = console.error;
+    console.error = (message) => errors.push(message);
+    try {
+      for (let sent = 0; sent < 32; sent += 1) flood.send('x'.repeat(64 * 1024));
+      await waitUntil(() => refused !== null);
+    } finally {
+      console.error = previousError;
+    }
+    assert.equal(refused, 1013, 'input past the limit closes the socket, with a code the page retries');
+    assert.match(errors.join(), /face 5 closed: over 1048576 bytes/, 'and the gateway says so');
+    await rm(`${statePath}.slow`);
 
     // The startup window's half: the tabs on offer, and a face opened on one of them.
     const offered = (await (await fetch(`${httpBase}/api/herdr/tabs`)).json()).tabs;
@@ -2065,6 +2119,22 @@ function rejectsInvalidResize(wsBase) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// A client that cannot name its face in the URL says it in a first frame, and may have typed
+// before it and after it. All of it arrives, in the order it was sent.
+async function checkHelloOrder(wsBase) {
+  const ws = new WebSocket(`${wsBase}/ws`);
+  let output = '';
+  ws.on('message', (raw) => { output += raw; });
+  await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject));
+  ws.send('said=before\r');
+  ws.send(JSON.stringify({ face: 7, slot: 0 }));
+  ws.send('said="$said-after"\r');
+  ws.send('echo "order:$said:$CODING_CUBE_FACE"\r');
+  await waitUntil(() => output.includes('order:before-after:7'));
+  assert.ok(output.includes('order:before-after:7'), `what was typed around the hello arrives in order; saw:\n${output}`);
+  ws.close();
 }
 
 async function waitUntil(check, ms = 4000) {

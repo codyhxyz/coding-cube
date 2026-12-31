@@ -65,17 +65,28 @@ const HOLD_MS = 60;
 const ANSWER_MS = 3000;
 const KEY_GAP_MS = 60;
 const PREFIX_TRIES = 10;
+// Herdr does not open the picker in a window of 10 rows or fewer, which is what a phone on
+// its side has. Measured on 0.9.5; it does in 11.
+const PICKER_ROWS = 12;
 
-const connected = (output) => output.includes(FRAME);
+const drew = (output) => output.includes(FRAME);
 const inPrefixMode = (output) => [...output.matchAll(KEYBOARD_MODE)].at(-1)?.[1] === PREFIX_MODE;
 // Herdr redraws only the cells that change, so the title arrives cut up by cursor moves
 // and without the spaces that were already on screen.
 const pickerOpen = (output) => output.replace(ESCAPES, '').replace(/\s/g, '').includes(PICKER_TITLE);
 
-// Takes a fresh client to its tab. Returns { typing, stop }: while `typing` is true the
-// caller must hold back its viewers' input, and stop() cancels a steer still pending.
+// The size a window should have now: the one its viewer asked for, but tall enough for the
+// picker until it has been to its tab. steerWindow() calls onDone when that is over, and
+// the caller sizes the window again.
+export function windowSize(steer, { cols, rows }) {
+  return { cols, rows: steer && !steer.done ? Math.max(rows, PICKER_ROWS) : rows };
+}
+
+// Takes a fresh client to its tab. Returns { typing, done, stop }: while `typing` is true
+// the caller must hold back its viewers' input, and stop() cancels a steer still pending.
 //
-// A client that does not answer is left where it opened, with nothing more typed into it.
+// A client that does not answer is left where it opened. If the prefix went unanswered,
+// Escape follows it: a window left in prefix mode takes no typing and stops redrawing.
 //
 // Holding input back is not optional. Herdr tracks every mouse motion, and a pointer
 // merely resting over the face moves the Go to picker's selection to the row under it,
@@ -88,8 +99,10 @@ export function steerWindow(face, { onData, write, onDone = () => {}, keys = ste
   let timer = null;
   const control = {
     typing: false,
+    done: false,
     stop() {
       control.typing = false;
+      control.done = true;
       answered = null;
       clearTimeout(timer);
       unsubscribe();
@@ -111,11 +124,15 @@ export function steerWindow(face, { onData, write, onDone = () => {}, keys = ste
       answered = null;
       next();
     };
-    after(ANSWER_MS, () => giveUp(what));
+    after(ANSWER_MS, () => {
+      if (control.typing) write('\x1b');
+      giveUp(what);
+    });
   };
   const giveUp = (what) => {
     control.stop();
     console.error(`face ${face + 1} stays where it opened: Herdr did not ${what}`);
+    onDone();
   };
 
   const typePrefix = (tries = PREFIX_TRIES) => {
@@ -133,21 +150,25 @@ export function steerWindow(face, { onData, write, onDone = () => {}, keys = ste
   };
   // The picker has the keyboard now, so none of these can reach a pane.
   const search = ([key, ...more]) => {
-    send(key);
     if (more.length) {
+      send(key);
       after(KEY_GAP_MS, () => search(more));
       return;
     }
-    // Enter is written: the window is home, and the keyboard is its viewers' again.
-    control.stop();
-    onDone();
+    // Enter closes the picker, and Herdr draws what was under it. Only then may the window
+    // shrink to a size the picker does not fit in, and its viewers have the keyboard.
+    waitFor(drew, 'leave its Go to picker', () => {
+      control.stop();
+      onDone();
+    });
+    send(key);
   };
 
   const unsubscribe = onData((chunk) => {
     output += chunk;
     answered?.();
   });
-  waitFor(connected, 'draw its first screen', () => after(SETTLE_MS, typePrefix));
+  waitFor(drew, 'draw its first screen', () => after(SETTLE_MS, typePrefix));
 
   return control;
 }
