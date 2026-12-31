@@ -14,12 +14,12 @@ const server = http.createServer((q, r) => {
   r.setHeader('content-type', TYPES[path.extname(f)] || 'application/octet-stream'); r.end(fs.readFileSync(f));
 }).listen(0, '127.0.0.1'); await new Promise((ok) => server.on('listening', ok));
 const url = `http://127.0.0.1:${server.address().port}/`;
-export const CSS = `.masthead,.dock,.controls,.status-banner,.wake,.key-row,.swipe-ready{display:none!important}
+export const CSS = `.topbar,.intro,.net,.shadow,.key-row,.swipe-ready{display:none!important}
 .viewport{inset:0!important} *{transition:none!important} .xterm-scrollable-element>.scrollbar{opacity:0!important}
 #cap{position:fixed;z-index:9;inset:0;pointer-events:none;color:#eef3f9;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}`;
 export async function open({ width, height, scale, cube = 580, css = '' }) {
   const b = await chromium.launch({ args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
-  const p = await b.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
+  const p = await b.newPage({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: 'dark' });
   p.on('pageerror', (e) => console.error('PAGE', e.message));
   await p.addInitScript(() => {
     const S = (window.__socks = {});
@@ -33,7 +33,7 @@ export async function open({ width, height, scale, cube = 580, css = '' }) {
     const gc = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { return k === 'webgl2' ? null : gc.call(this, k, ...a); }; // xterm's DOM renderer: sharp at any scale, and visible headless
   });
   await p.goto(url); await p.waitForFunction(() => Object.keys(window.__socks).length === 6, null, { timeout: 15000 });
-  await p.addStyleTag({ content: `:root{--cube:${cube}px!important}` + CSS + css });
+  await p.addStyleTag({ content: `:root{--cube:${cube}px!important;--rest:1!important}` + CSS + css });
   await p.evaluate(() => { const c = document.createElement('div'); c.id = 'cap'; document.body.append(c); });
   // Stop the page's own drift; the camera drives the same three custom properties the page does.
   await p.evaluate(() => { const g = document.getElementById('zero-gravity'); g.checked = false; g.dispatchEvent(new Event('change')); });
@@ -50,7 +50,9 @@ export const out = (x) => { x = Math.max(0, Math.min(1, x)); return 1 - Math.pow
 export const mix = (a, b, x) => a + (b - a) * x;
 /** keys: [[t, {rx, ry, z, x, y}], ...], eased between. */
 export const track = (keys) => (t) => { let i = 0; while (i < keys.length - 2 && t > keys[i + 1][0]) i++; const [t0, a] = keys[i], [t1, b] = keys[i + 1] || keys[i]; const e = ease((t - t0) / ((t1 - t0) || 1)); return Object.fromEntries(Object.keys(a).map((k) => [k, mix(a[k], b[k], e)])); };
-export const draw = (p, cam, cap = '', extra = '') => p.evaluate(([c, cap, extra]) => {
+export const draw = (p, cam, cap = '', extra = '') => p.evaluate(async ([c, cap, extra]) => {
+  const { FACETS, faceLight } = await import('/app/facets.js'); // the page lights a face as it turns, and here we turn it
+  for (const f of FACETS) document.querySelector(`.panel[data-face="${f.face}"]`).style.setProperty('--lit', faceLight(f, { x: c.rx, y: c.ry }));
   const r = document.getElementById('rig'); r.style.setProperty('--rx', c.rx + 'deg'); r.style.setProperty('--ry', c.ry + 'deg'); r.style.setProperty('--scale', c.z); r.style.translate = `${c.x || 0}px ${c.y || 0}px`;
   const el = document.getElementById('cap'); if (el.__h !== cap) { el.innerHTML = cap; el.__h = cap; }
   if (extra) (0, eval)(extra);
@@ -79,7 +81,7 @@ export const captions = (list) => (t) => list.filter(([a, b]) => t >= a && t < b
   const i = a <= 0 ? 1 : out((t - a) / 0.35), o = b >= 900 ? 1 : 1 - ease((t - (b - 0.2)) / 0.2);
   return `<div class="c ${c}" style="opacity:${(i * o).toFixed(3)};transform:translateY(${((1 - i) * 26).toFixed(1)}px)">${h}</div>`; }).join('');
 export const TYPE = (tall) => `.c{position:absolute;left:0;right:0;top:${tall ? 76 : 64}px;text-align:center;font-weight:680;font-size:${tall ? 84 : 80}px;line-height:1.06;letter-spacing:-.028em;text-wrap:balance;padding:0 60px}
-.c b{color:oklch(0.8 0.12 250);font-weight:inherit}
+.c b{color:#4fd89a;font-weight:inherit}
 .end{top:auto;bottom:${tall ? 74 : 60}px;font-size:${tall ? 84 : 80}px}.end small{display:block;margin-top:18px;font-size:${tall ? 40 : 34}px;font-weight:560;letter-spacing:-.01em;color:#c3cedb}.end i{display:block;margin-top:10px;font-style:normal;font-size:${tall ? 30 : 26}px;font-weight:500;letter-spacing:0;color:#8593a5}`;
 export const FORMATS = { wide: { width: 1920, height: 1080 }, tall: { width: 1080, height: 1350 } };
 export const END = '<span>Coding Cube</span><small>codingcube.codyh.xyz</small><i>github.com/codyhxyz/coding-cube</i>';

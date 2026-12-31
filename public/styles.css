@@ -167,7 +167,8 @@ a { color: inherit; text-underline-offset: 3px; }
 /* ---- The cube, unfolded ---- */
 
 .net {
-  --cell: 36px;
+  /* A ten-face drum unfolds twice as wide as a cube, into the same corner. */
+  --cell: min(var(--cell-max, 36px), 200px / var(--sides, 4));
   position: fixed;
   right: max(24px, env(safe-area-inset-right));
   bottom: 28px;
@@ -534,13 +535,13 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
 
 /* ---- Narrow windows: the net and the words move under the cube ---- */
 
-@media (max-width: 900px) {
+@media (max-width: 900px) and (min-height: 521px) {
   :root { --cube: round(down, min(100vw - 16px, 100svh - var(--bar) - 168px, 720px), 2px); }
   .viewport { bottom: 156px; }
   .intro { bottom: max(20px, env(safe-area-inset-bottom)); width: calc(100vw - 48px - 4 * 34px - 24px); }
   .intro h1 { font-size: 1.25rem; }
   .intro p { margin-top: 6px; font-size: 0.875rem; }
-  .net { --cell: 34px; bottom: max(20px, env(safe-area-inset-bottom)); }
+  .net { --cell-max: 34px; bottom: max(20px, env(safe-area-inset-bottom)); }
 }
 
 @media (max-width: 520px) {
@@ -562,7 +563,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
 }
 
 /* A phone on its side has width to spare and no height, so it keeps the wide layout. */
-@media (max-height: 520px) and (pointer: coarse) {
+@media (max-height: 520px) {
   :root {
     --bar: calc(44px + env(safe-area-inset-top));
     --cube: round(down, min(100svh - var(--bar) - 12px, 100vw - 400px), 2px);
@@ -571,7 +572,23 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   .intro { bottom: 16px; width: 170px; }
   .intro h1 { font-size: 1.125rem; }
   .intro p { font-size: 0.8125rem; }
-  .net { --cell: 32px; bottom: 16px; }
+  .net { --cell-max: 32px; bottom: 16px; }
+}
+
+/* Sized for the key row from the start, so stepping into a face does not resize it. */
+@media (max-height: 520px) and (pointer: coarse) {
+  :root {
+    --cube: round(down, min(100svh - var(--bar) - var(--key-row-h) - 8px, 100vw - 400px), 2px);
+    --rest: 0.74;
+  }
+}
+
+@media (max-width: 360px) {
+  .topbar { padding-left: 12px; padding-right: 2px; }
+  .intro { left: 12px; }
+  .net { right: 12px; }
+  .brand { font-size: 0.9375rem; }
+  .topbar .quiet, .status { padding: 0 9px; font-size: 0.8125rem; }
 }
 
 @media (pointer: coarse) {
@@ -580,7 +597,8 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   .on-coarse { display: block; }
   .is-focused .net { display: none; }
   .is-focused .viewport { bottom: calc(var(--kb-inset, 0px) + var(--key-row-h)); }
-  .step-back { padding: 6px 10px; }
+  /* The key row has the way out, in reach of a thumb. */
+  .step-back { display: none; }
   /* Shrink the cube to whatever the keyboard leaves, so the face being typed into fits
      above the keys. */
   body.is-keyboard {

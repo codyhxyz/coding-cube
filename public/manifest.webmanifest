@@ -1,12 +1,12 @@
 {
-  "name": "Coding Cube — Six shells, one workspace",
+  "name": "Coding Cube",
   "short_name": "Coding Cube",
-  "description": "Six real shells on a rotatable cube, paired with a computer you own.",
+  "description": "Terminals on the faces of a cube you can turn, attached to a computer you own.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0b0e12",
-  "theme_color": "#0b0e12",
+  "background_color": "#d6e3db",
+  "theme_color": "#d6e3db",
   "icons": [
     { "src": "/icons/icon.svg?v=2", "sizes": "any", "type": "image/svg+xml" },
     { "src": "/icons/icon-192.png?v=2", "sizes": "192x192", "type": "image/png" },

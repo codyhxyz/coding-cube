@@ -627,7 +627,7 @@ try {
   assert.equal(icon.headers.get('content-type'), 'image/png', 'icons must not be served as a download');
 
   const styles = await (await fetch(`${httpBase}/styles.css`)).text();
-  assert.match(styles, /\(max-height: 520px\) and \(pointer: coarse\)/, 'short landscape phones should use the mobile controls');
+  assert.match(styles, /@media \(max-height: 520px\)/, 'a phone on its side needs a layout of its own');
   assert.match(styles, /\.swipe-ready \{[^}]*pointer-events: none/s, 'the ready glow must never take a click meant for the cube');
   assert.match(styles, /\.air-swipe-settings\[hidden\] \{ display: none; \}/, 'an unsupported browser must not see the air swipe setting');
   assert.match(styles, /@media \(hover: hover\)/, 'hover states must not stick after a tap');

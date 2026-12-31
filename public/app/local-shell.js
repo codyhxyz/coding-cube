@@ -8,18 +8,18 @@ import { programs } from './demo-programs.js';
 export function demoCommands() {
   return {
     help(_args, { println }) {
-      println('  life     cells that live and die by their neighbours');
+      println('  life     cells that live and die');
       println('  maze     carve a maze, then solve it');
       println('  sort     watch a shell sort');
       println('  clock    the time, large');
-      println('  primes   count primes until you stop it');
+      println('  primes   count the primes');
       println('  echo     print its arguments');
       println('  date     the time here');
-      println('  history  what you have typed on this face');
+      println('  history  what you have typed here');
       println('  clear    clear this terminal');
       println();
       println('  Any key stops a program.');
-      println('  Attach a computer to get a full shell here.');
+      println('  Attach a computer for a full shell.');
       println();
     },
     echo(args, { println }) {

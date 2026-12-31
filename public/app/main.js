@@ -279,7 +279,7 @@ const keyRow = createKeyRow({
   element: $('key-row'),
   onKey: (key) => fleet.sendKey(key),
   onCtrl: (armed) => fleet.setCtrlArmed(armed),
-  onRelease: () => space.release(),
+  onRelease: () => space.stepBack(),
   async onPaste() {
     try {
       fleet.paste(await navigator.clipboard.readText());
@@ -485,9 +485,7 @@ async function connectHost({ requested = false } = {}) {
     if (hosted && cloud && !activeHost().token) {
       setConnectionState('demo');
       if (requested) {
-        $('host-add').open = true;
-        connectHostInput.value = activeHost().origin;
-        connectTokenInput.focus();
+        askForCode();
         showMessage('The cloud is private. Enter its pairing code to use it.');
       }
       return;
@@ -528,6 +526,7 @@ async function connectHost({ requested = false } = {}) {
     // gets this far. So it is a wrong code, not a bewildering one — say which.
     if (probe.code === 'PAIRING_REQUIRED') {
       setConnectionState('unpaired');
+      askForCode();
       showMessage('That pairing code did not work. Check it and try again.');
       lifecycle.update({ error: { message: 'That pairing code did not work.', pairing: true } });
       return;
@@ -577,6 +576,13 @@ function setConnectionState(state) {
   else lifecycle.update({ cloud: activeHost().kind === 'agentcore', connection: state });
   if (state === 'demo' && arrived) fleet.openDemo();
   renderComputers();
+}
+
+// The form, open, with everything but the code already filled in.
+function askForCode() {
+  $('host-add').open = true;
+  connectHostInput.value = activeHost().origin;
+  if (connectPanel.matches(':popover-open')) connectTokenInput.focus();
 }
 
 function showMessage(text) {
@@ -770,7 +776,7 @@ function hostRow(host, now) {
   const line = use.querySelector('small');
   if (current) {
     const word = document.createElement('b');
-    word.textContent = now.note || 'Connected';
+    word.textContent = `${now.note || 'Connected'}.`;
     line.append(word, ` ${detail || where}`);
   } else {
     line.textContent = last && last !== 'never started' ? `${where}, ${last}` : where;

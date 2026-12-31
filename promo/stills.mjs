@@ -1,6 +1,6 @@
 // The cube at different angles, in different moments of the same session. Real page, real output.
 import { open, draw, done } from './cube.mjs';
-const UI = `.masthead,.dock,.controls{display:flex!important}.dock{display:block!important}.viewport{inset:56px 0 0!important}`;
+const UI = `.topbar{display:flex!important}.net{display:grid!important}.viewport{inset:56px 0 0!important}`;
 const S = [
   ['01-corner', { width: 1920, height: 1080 }, { rx: -24, ry: 34, z: 1.0, x: 0, y: 0 }, 22],
   ['02-tests-on-top', { width: 1920, height: 1080 }, { rx: -52, ry: -22, z: 1.0, x: 0, y: 0 }, 45],
@@ -13,5 +13,5 @@ const S = [
 ];
 await Promise.all([0, 1, 2].map(async (w) => { for (const [i, [name, size, cam, T, css = '', focus]] of S.entries()) if (i % 3 === w) {
   const { b, p, feed } = await open({ ...size, scale: 2, css }); await feed(T);
-  if (focus !== undefined) await p.evaluate((f) => { document.querySelector(`.panel[data-face="${f}"]`).classList.add('is-focused'); document.querySelectorAll('.port-button')[f].classList.add('is-active'); }, focus);
+  if (focus !== undefined) await p.evaluate((f) => { document.querySelector(`.panel[data-face="${f}"]`).classList.add('is-focused'); document.querySelectorAll('.net button')[f].setAttribute('aria-pressed', 'true'); }, focus);
   await draw(p, cam); await p.waitForTimeout(250); await p.screenshot({ path: `${import.meta.dirname}/out/${name}.png` }); await b.close(); } })); done();
