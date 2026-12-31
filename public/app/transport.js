@@ -92,15 +92,28 @@ function randomUUID() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** Today's path, unchanged: a real WebSocket and the 8-byte big-endian CUBE frame. */
-export function createOriginTransport(host = activeHost()) {
+/**
+ * A real WebSocket and the 8-byte big-endian CUBE frame. `tabFor` names the Herdr tab a
+ * face opens on; null leaves that to the gateway.
+ */
+export function createOriginTransport(host = activeHost(), { tabFor = () => null } = {}) {
   return {
     id: host.origin,
     name: host.name,
     openTerminal(face, slot = 0) {
-      return new WebSocket(hostWebSocket(`/ws/pty?face=${face}&slot=${slot}`));
+      const tab = tabFor(face);
+      return new WebSocket(hostWebSocket(`/ws/pty?face=${face}&slot=${slot}${tab ? `&tab=${encodeURIComponent(tab)}` : ''}`));
     },
     encodeResize: cubeResizeFrame,
+    // The Herdr tabs open on that computer. Null when its faces are ordinary shells, and
+    // for a gateway from before this existed, which answers 404 and opens faces the way it
+    // always has.
+    async openTabs() {
+      const response = await fetch(hostHttp('/api/herdr/tabs'), { signal: AbortSignal.timeout(5000) });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error('Herdr did not answer on that computer. Start it, then try again.');
+      return (await response.json()).tabs;
+    },
     async probe() {
       try {
         const response = await fetch(hostHttp('/health'), { signal: AbortSignal.timeout(3000) });

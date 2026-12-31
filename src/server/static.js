@@ -36,7 +36,7 @@ function needsPairing(pathname) {
   return pathname === '/health' || pathname.startsWith('/api/');
 }
 
-export function createStaticResponder(publicRoot, webOrigin, token, exposure, tailnet, gatewayOnly = false) {
+export function createStaticResponder(publicRoot, webOrigin, token, exposure, tailnet, gatewayOnly = false, terminalGrid = null) {
   const root = path.resolve(publicRoot);
   const modules = path.resolve(root, '..', 'node_modules');
   const vendorFiles = new Map(VENDOR_ASSETS.map(([route, source]) => [route, path.join(modules, source)]));
@@ -84,6 +84,17 @@ export function createStaticResponder(publicRoot, webOrigin, token, exposure, ta
         tsOrigin: exposure?.tsOrigin || null,
         token: shareToken ? token : null,
       });
+      return;
+    }
+
+    if (requestUrl.pathname === '/api/herdr/tabs' && terminalGrid) {
+      res.setHeader('cache-control', 'no-store');
+      try {
+        sendJson(res, 200, { tabs: await terminalGrid.openTabs() });
+      } catch (error) {
+        console.error('listing Herdr tabs failed:', error);
+        sendJson(res, 500, { error: error.message });
+      }
       return;
     }
 

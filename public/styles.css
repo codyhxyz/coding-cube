@@ -1,592 +1,199 @@
+@font-face {
+  font-family: Rubik;
+  src: url("/fonts/rubik.woff2") format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
+}
+
 :root {
-  --bg: oklch(0.1 0.012 255);
-  --chrome: oklch(0.135 0.014 255);
-  --surface: oklch(0.16 0.016 255);
-  --surface-raised: oklch(0.205 0.018 255);
-  --line: oklch(0.3 0.018 255);
-  --line-strong: oklch(0.44 0.025 255);
-  --ink: oklch(0.94 0.008 255);
-  --muted: oklch(0.69 0.02 255);
-  --accent: oklch(0.73 0.13 250);
-  --accent-strong: oklch(0.8 0.12 250);
-  --accent-fill: oklch(0.28 0.075 250);
-  --signal: oklch(0.77 0.14 155);
-  --danger: oklch(0.7 0.17 25);
+  color-scheme: dark;
+  --room: oklch(0.1 0.012 255);
+  --ink: oklch(0.95 0.006 255);
+  --ink-soft: oklch(0.75 0.018 255);
+  --sheet: oklch(0.185 0.016 255);
+  --well: oklch(0.245 0.018 255);
+  --line: oklch(0.36 0.02 255);
+  --solid: #4fd89a;
+  --on-solid: #06170e;
+  --bad: #ff9a84;
+  --busy: #f0c76a;
+
+  --bar: calc(56px + env(safe-area-inset-top));
+  --key-row-h: 52px;
+
+  /* The cube. */
   --cube: min(60vmin, 580px);
   --half: calc(var(--cube) / 2);
   --rx: -22deg;
   --ry: 34deg;
   --scale: 1;
   --face-opacity: 1;
-  --z-canvas: 0;
-  --z-stage: 1;
-  --z-chrome: 2;
-  --z-popover: 3;
-  --key-row-h: 52px;
-  color-scheme: dark;
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  font-family: Rubik, ui-sans-serif, system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.45;
 }
 
 * { box-sizing: border-box; }
 
 html,
+body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+
 body {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  overflow: hidden;
-  background: var(--bg);
+  background: var(--room);
   color: var(--ink);
 }
+body.is-dragging { cursor: grabbing; }
 
-button,
-a,
-input,
-select { font: inherit; }
+h1, h2, h3, p, dl, dd, figure { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+button { touch-action: manipulation; cursor: pointer; }
+button, a, summary { -webkit-tap-highlight-color: transparent; }
+a { color: inherit; text-underline-offset: 3px; }
+[hidden] { display: none !important; }
 
-button,
-a { -webkit-tap-highlight-color: transparent; }
-button { touch-action: manipulation; }
-a { color: var(--accent); text-underline-offset: 3px; }
-/* Sticky :hover after a tap reads as a stuck selection on touch devices. */
-@media (hover: hover) {
-  a:hover { color: var(--accent-strong); }
-}
-
-:where(button, a, input, select):focus-visible {
-  outline: 2px solid var(--accent);
+:where(button, a, input, select, summary):focus-visible {
+  outline: 3px solid var(--solid);
   outline-offset: 2px;
 }
 
-body.is-dragging { cursor: grabbing; }
-
-.shader-field {
-  position: fixed;
-  z-index: var(--z-canvas);
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-/* The hover state of air swipe: a raised hand is seen, so a swipe will land. It sits
-   along the bottom edge like a home indicator, just above the controls hint and never
-   over the faces it moves. */
-.swipe-ready {
-  position: fixed;
-  z-index: var(--z-chrome);
-  left: 50%;
-  bottom: max(56px, calc(env(safe-area-inset-bottom) + 14px));
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  width: min(220px, calc(100% - 32px));
-  opacity: 0;
-  transform: translate(-50%, 6px);
-  pointer-events: none;
-  transition: opacity 160ms ease, transform 220ms cubic-bezier(0.25, 1, 0.5, 1);
-}
-
-.swipe-ready::after {
-  content: "";
-  width: 100%;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--accent);
-  box-shadow: 0 0 18px var(--accent);
-}
-
-.is-swipe-ready .swipe-ready { opacity: 1; transform: translate(-50%, 0); }
-
-.swipe-ready span {
-  padding: 6px 9px;
-  border-radius: 4px;
-  background: var(--surface);
-  color: var(--ink);
-  font: 600 0.68rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+/* Buttons. Three weights, and they mean the same thing everywhere. */
+.solid,
+.outline,
+.quiet,
+.status {
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1.5px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  font-size: 0.9375rem;
+  font-weight: 500;
   white-space: nowrap;
 }
-
-.swipe-ready span[hidden] { display: none; }
-
-@media (prefers-reduced-motion: reduce) {
-  .swipe-ready { transition: opacity 160ms ease; transform: translate(-50%, 0); }
-}
-
-.masthead {
-  position: fixed;
-  z-index: var(--z-chrome);
-  inset: 0 0 auto;
-  height: calc(56px + env(safe-area-inset-top));
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: env(safe-area-inset-top) max(20px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left));
-  border-bottom: 1px solid var(--line);
-  background: var(--chrome);
-  pointer-events: none;
-}
-
-.brand {
-  display: flex;
-  align-items: baseline;
-  color: var(--ink);
-  text-decoration: none;
-  pointer-events: auto;
-}
-
-.brand strong {
-  font-size: 0.78rem;
-  letter-spacing: 0.09em;
-}
-.brand strong span { color: var(--accent); }
-
-.settings-button,
-.settings-panel button {
-  min-height: 36px;
-  padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 0.78rem;
-  font-weight: 650;
-  transition: background-color 160ms cubic-bezier(0.25, 1, 0.5, 1), border-color 160ms cubic-bezier(0.25, 1, 0.5, 1), color 160ms cubic-bezier(0.25, 1, 0.5, 1);
-}
-
-.settings-button { pointer-events: auto; }
+.solid { background: var(--solid); color: var(--on-solid); }
+.outline { border-color: var(--line); }
 @media (hover: hover) {
-  .settings-button:hover,
-  .settings-panel button:hover,
-  .connect-chip:hover,
-  .connect-panel button:hover {
-    border-color: var(--line);
-    background: var(--surface-raised);
-    color: var(--ink);
-  }
+  .solid:hover, .status.is-invite:hover { background: color-mix(in oklab, var(--solid) 88%, var(--ink)); }
+  .outline:hover { border-color: var(--ink); }
+  .quiet:hover, .status:not(.is-invite):hover { background: color-mix(in oklab, var(--ink) 10%, transparent); }
 }
-.settings-button:active,
-.settings-panel button:active { background: var(--surface); }
 
-.settings-panel {
+/* ---- Top bar ---- */
+
+.topbar {
   position: fixed;
-  z-index: var(--z-popover);
-  inset: calc(64px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) auto auto;
-  width: min(330px, calc(100vw - 32px));
-  max-height: calc(100dvh - 80px);
-  margin: 0;
-  padding: 16px;
-  overflow-y: auto;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
-  pointer-events: auto;
-}
-
-.connect-chip {
-  display: inline-flex;
-  gap: 7px;
-  align-items: center;
-  min-height: 36px;
-  padding: 8px 11px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 0.72rem;
-  font-weight: 650;
-  pointer-events: auto;
-}
-.connect-chip i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.is-connected .connect-chip i { background: var(--signal); }
-.is-connecting .connect-chip i { background: var(--accent); }
-.is-lost .connect-chip i { background: var(--danger); }
-
-.connect-panel {
-  position: fixed;
-  z-index: var(--z-popover);
-  inset: calc(64px + env(safe-area-inset-top)) auto auto 50%;
-  translate: -50% 0;
-  width: min(360px, calc(100vw - 32px));
-  max-height: calc(100dvh - 80px);
-  margin: 0;
-  padding: 16px;
-  overflow-y: auto;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
-  pointer-events: auto;
-}
-.connect-panel::backdrop { background: transparent; }
-.connect-panel header {
+  inset: 0 0 auto;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
+  gap: 6px;
+  height: var(--bar);
+  padding: env(safe-area-inset-top) max(14px, env(safe-area-inset-right)) 0 max(24px, env(safe-area-inset-left));
+  pointer-events: none;
 }
-.connect-panel button {
-  min-height: 36px;
-  padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 0.78rem;
-  font-weight: 650;
+.topbar > * { pointer-events: auto; }
+.brand {
+  margin-right: auto;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  text-decoration: none;
 }
-.connect-panel strong { font-size: 0.8rem; }
-.connect-connected { margin: 0 0 14px; color: var(--ink); font-size: 0.78rem; line-height: 1.5; }
-.connect-connected[hidden] { display: none; }
-/* Once attached, the setup steps are an answered question. */
-.is-connected .connect-local { display: none; }
-.connect-panel ol { margin: 6px 0 10px; padding-left: 18px; color: var(--muted); font-size: 0.76rem; line-height: 1.6; }
-.connect-panel code {
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--surface-raised);
-  color: var(--ink);
-  font: 0.72rem ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.connect-local { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-.install-line {
-  display: flex;
-  gap: 8px;
-  align-items: stretch;
-  margin: 8px 0 6px;
-}
-.install-line code {
-  flex: 1;
-  padding: 9px 10px;
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--surface-raised);
-  color: var(--ink);
-  font-size: 0.7rem;
-  line-height: 1.5;
-  white-space: nowrap;
-  scrollbar-width: none;
-  -webkit-user-select: all;
-  user-select: all;
-}
-.install-line code::-webkit-scrollbar { display: none; }
-.install-line button {
-  flex: none;
-  border-color: var(--line);
-  background: var(--surface-raised);
-  color: var(--ink);
-}
-.install-note { margin: 0 0 10px; color: var(--muted); font-size: 0.72rem; line-height: 1.5; }
-.connect-remote { display: grid; gap: 8px; padding-top: 14px; }
-.connect-remote label { display: grid; gap: 4px; color: var(--muted); font-size: 0.74rem; }
-.connect-remote input {
-  min-height: 40px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--surface-raised);
-  color: var(--ink);
-  font: 0.8rem ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.connect-actions { display: flex; gap: 8px; }
-.connect-actions button { flex: 1; border-color: var(--line); background: var(--surface-raised); color: var(--ink); }
-#connect-message:empty { display: none; }
-#connect-message { color: var(--muted); font-size: 0.74rem; line-height: 1.45; }
 
-/* The panel is a list of computers. Which ones you have and which one you are on
-   is the whole model, so it is the first thing in the panel and always visible. */
-.host-list { display: grid; gap: 4px; margin: 0 0 12px; padding: 0; list-style: none; }
-.host-list li { display: flex; gap: 6px; align-items: center; }
-.host-list li > button:first-child {
-  display: flex;
-  flex: 1;
-  gap: 9px;
-  align-items: center;
-  min-height: 44px;
-  padding: 7px 9px;
-  border-color: transparent;
-  text-align: left;
-}
-.host-list li.is-current > button:first-child { border-color: var(--line); background: var(--surface-raised); }
+.status { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.status small { overflow: hidden; color: var(--ink-soft); font-size: inherit; font-weight: 400; text-overflow: ellipsis; }
+.status small:empty { display: none; }
+.status.is-invite { background: var(--solid); color: var(--on-solid); }
+.status.is-invite i { display: none; }
+
+/* A square, like a cursor. The word beside it always says the same thing. */
+.status i,
 .host-list i {
   flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--line-strong);
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--line);
 }
-/* A row that reports its own lifecycle paints its own dot; the connection classes
-   speak only for rows that have nothing better to say. */
-.is-connected .host-list li.is-current i:not([data-tone]) { background: var(--signal); }
-.is-connecting .host-list li.is-current i:not([data-tone]) { background: var(--accent); }
-.is-lost .host-list li.is-current i:not([data-tone]) { background: var(--danger); }
-.is-unpaired .host-list li.is-current i:not([data-tone]) { background: var(--danger); }
-.host-list i[data-tone="ok"] { background: var(--signal); }
-.host-list i[data-tone="busy"] { background: var(--accent); }
-.host-list i[data-tone="idle"] { background: var(--line-strong); }
-.host-list i[data-tone="bad"] { background: var(--danger); }
-.host-list span { display: grid; flex: 1; gap: 1px; min-width: 0; }
-.host-list strong { color: var(--ink); font-size: 0.78rem; }
-.host-list small,
-.host-list em {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-style: normal;
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.host-list em { flex: none; }
-/* The state name, never the dot alone, and it wraps rather than truncating at 320px. */
-.host-list small b { color: var(--ink); font-weight: 650; }
-.host-list small.host-note { overflow: visible; color: var(--signal); white-space: normal; }
-.host-policy { margin: -6px 0 12px; padding: 0 9px; color: var(--muted); font-size: 0.68rem; line-height: 1.45; }
-.host-policy[hidden] { display: none; }
-.connect-remove { flex: none; }
-.connect-actions--top { margin-bottom: 14px; align-items: center; }
-.connect-actions--top a { margin-left: auto; font-size: 0.72rem; }
-.connect-remote[hidden] { display: none; }
-.connect-remote label span { color: var(--muted); font-size: 0.66rem; }
+.status[data-tone="ok"] i,
+.host-list i[data-tone="ok"] { background: var(--solid); }
+.status[data-tone="busy"] i,
+.host-list i[data-tone="busy"] { background: var(--busy); animation: working 1.4s steps(2, jump-none) infinite; }
+.status[data-tone="bad"] i,
+.host-list i[data-tone="bad"] { background: var(--bad); }
+.status[data-tone="bad"] small { color: var(--bad); }
+@keyframes working { to { opacity: 0.25; } }
 
-.connect-qr { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--line); text-align: center; }
-.connect-qr[hidden] { display: none; }
-.connect-qr figcaption { margin-bottom: 8px; color: var(--muted); font-size: 0.74rem; }
-.connect-qr svg { width: min(190px, 60%); height: auto; border-radius: 4px; }
-.connect-qr code { display: block; margin-top: 8px; overflow-wrap: anywhere; font-size: 0.64rem; }
+/* ---- The words for a first visit ---- */
 
-.connect-tailscale { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
-.connect-tailscale summary { color: var(--muted); cursor: pointer; font-size: 0.76rem; font-weight: 650; }
-
-.key-row {
+.intro {
   position: fixed;
-  z-index: var(--z-chrome);
-  inset: auto 0 var(--kb-inset, 0px);
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding: 6px max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-  border-top: 1px solid var(--line);
-  background: var(--chrome);
-  scrollbar-width: none;
-}
-.key-row[hidden] { display: none; }
-.key-row::-webkit-scrollbar { display: none; }
-/* Share the width so every key — including release — stays reachable on a
-   narrow phone instead of scrolling off the right edge. */
-.key-row button {
-  flex: 1 1 auto;
-  min-width: 36px;
-  max-width: 80px;
-  min-height: 40px;
-  padding: 6px 4px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--surface-raised);
-  color: var(--ink);
-  font: 0.74rem ui-monospace, SFMono-Regular, Menlo, monospace;
-  cursor: pointer;
-}
-/* Single-glyph keys need no room to grow; the words do. */
-.key-row button[data-key="up"],
-.key-row button[data-key="down"],
-.key-row button[data-key="left"],
-.key-row button[data-key="right"],
-.key-row button[data-key="release"] { flex: 0 0 36px; }
-.key-row button[data-key="release"] { margin-left: auto; }
-.key-row button:active { background: var(--surface); }
-.key-row button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-fill); }
-
-.settings-panel::backdrop { background: transparent; }
-.settings-panel header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--line);
-}
-.settings-panel header strong { font-size: 0.875rem; }
-.settings-panel header button { min-height: 32px; padding: 6px 8px; }
-
-.setting { display: flex; margin-top: 18px; }
-.setting--range { display: grid; gap: 10px; }
-.setting--range span {
-  display: flex;
-  justify-content: space-between;
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-.setting--range output { color: var(--ink); font-variant-numeric: tabular-nums; }
-.setting--range input { width: 100%; accent-color: var(--accent); }
-.setting--toggle {
-  min-height: 44px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-}
-.setting--toggle span { display: grid; gap: 4px; }
-.setting--toggle strong { font-size: 0.78rem; }
-.setting--toggle small {
-  max-width: 26ch;
-  color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.45;
-}
-.setting--toggle input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var(--accent); }
-.setting--toggle select {
-  min-width: 0;
-  max-width: 142px;
-  padding: 7px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  background: var(--chrome);
-  color: var(--ink);
-  font: 600 0.72rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.swipe-preview {
-  position: relative;
+  left: max(24px, env(safe-area-inset-left));
+  bottom: 28px;
+  width: 250px;
   display: none;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  margin: 14px 0 0;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
+  pointer-events: none;
+}
+.is-demo:not(:has(.panel.is-focused)) .intro { display: block; }
+.intro h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.intro p { margin-top: 8px; color: var(--ink-soft); font-size: 0.9375rem; text-wrap: pretty; }
+
+/* ---- The list of faces ---- */
+
+.dock {
+  position: fixed;
+  top: calc(50% + 28px);
+  right: max(14px, env(safe-area-inset-right));
+  transform: translateY(-50%);
+}
+.dock nav { display: grid; gap: 2px; }
+.port-button {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+  text-align: left;
+}
+.port-button::before { content: attr(data-index); min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; opacity: 0.7; }
+.port-button strong { font-weight: 500; }
+@media (hover: hover) {
+  .port-button:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); color: var(--ink); }
+}
+.port-button.is-active { background: var(--solid); color: var(--on-solid); }
+
+/* ---- The cube ---- */
+
+/* Its own colours. Restyling the interface must not repaint the cube. */
+.viewport {
+  --ink: oklch(0.94 0.008 255);
+  --muted: oklch(0.69 0.02 255);
+  --line: oklch(0.3 0.018 255);
+  --line-strong: oklch(0.44 0.025 255);
+  --signal: oklch(0.77 0.14 155);
 }
 
-.air-swipe-settings[hidden] { display: none; }
-.has-air-swipe .swipe-preview { display: block; }
-#air-swipe-video { width: 100%; height: 100%; object-fit: contain; transform: scaleX(-1); }
-.swipe-preview figcaption {
-  position: absolute;
-  right: 7px;
-  bottom: 7px;
-  padding: 5px 6px;
-  border-radius: 4px;
-  background: oklch(0.1 0.012 255 / 0.86);
-  color: var(--ink);
-  font: 600 0.625rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
+.shader-field { position: fixed; inset: 0; width: 100%; height: 100%; }
 
 .viewport {
   position: fixed;
-  z-index: var(--z-stage);
   inset: calc(56px + env(safe-area-inset-top)) 0 0;
   display: grid;
   place-items: center;
   perspective: 3400px;
   perspective-origin: 50% 49%;
   touch-action: none;
-}
-
-.status-banner {
-  position: absolute;
-  z-index: 2;
-  top: 12px;
-  left: 50%;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  justify-content: center;
-  max-width: calc(100% - 24px);
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 5px;
-  background: var(--chrome);
-  color: var(--muted);
-  font: 0.7rem/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
-  text-align: center;
-  transform: translateX(-50%);
-}
-.status-banner[hidden],
-.on-coarse { display: none; }
-.status-banner strong { color: var(--ink); }
-.status-banner--lost strong { color: var(--danger); }
-.status-banner code { color: var(--ink); }
-.status-banner button {
-  min-height: 26px;
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--surface-raised);
-  color: var(--ink);
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-/* Wake progress lives over the middle of the cube, not in a dialog: the cube stays
-   visible, and everything except the recovery action stays click-through so a face
-   behind it is still reachable. */
-.wake {
-  position: absolute;
-  z-index: 2;
-  top: 50%;
-  left: 50%;
-  display: grid;
-  gap: 6px;
-  justify-items: center;
-  width: min(280px, calc(100% - 32px));
-  padding: 14px 16px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: oklch(0.1 0.012 255 / 0.9);
-  text-align: center;
-  pointer-events: none;
-  transform: translate(-50%, -50%);
-}
-.wake[hidden] { display: none; }
-.wake-head {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  margin: 0;
-}
-/* The dot repeats what the label already says; state is never colour alone. */
-.wake-head i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-.wake-head i[data-tone="ok"] { background: var(--signal); }
-.wake-head i[data-tone="busy"] { background: var(--accent); animation: wake-pulse 1.6s ease-in-out infinite; }
-.wake-head i[data-tone="bad"] { background: var(--danger); }
-.wake-head strong { color: var(--ink); font-size: 0.8rem; }
-.wake p { margin: 0; color: var(--muted); font-size: 0.72rem; line-height: 1.45; }
-.wake-note { color: var(--signal) !important; }
-.wake-elapsed { font: 0.68rem ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
-.wake-note[hidden],
-.wake-elapsed[hidden],
-.wake button[hidden] { display: none; }
-.wake button {
-  min-height: 34px;
-  margin-top: 2px;
-  padding: 6px 14px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--surface-raised);
-  color: var(--ink);
-  font-size: 0.72rem;
-  font-weight: 650;
-  cursor: pointer;
-  pointer-events: auto;
-}
-
-@keyframes wake-pulse {
-  50% { opacity: 0.35; }
 }
 
 /* A prism, not a cube: --sides side panels around the vertical axis plus two caps.
@@ -714,80 +321,307 @@ body.is-dragging { cursor: grabbing; }
 .xterm { width: 100%; user-select: text; }
 .xterm .xterm-viewport { scrollbar-width: thin; }
 
-.dock {
+/* ---- Sheets ---- */
+
+.sheet {
   position: fixed;
-  z-index: var(--z-chrome);
-  left: 16px;
-  top: calc(50% + 28px);
-  width: 154px;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--chrome);
-  transform: translateY(-50%);
+  inset: calc(var(--bar) + 2px) max(14px, env(safe-area-inset-right)) auto auto;
+  width: min(400px, calc(100vw - 28px));
+  max-height: calc(100dvh - var(--bar) - 16px);
+  margin: 0;
+  padding: 18px 20px 22px;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 16px;
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 0 18px 50px -12px rgb(0 0 0 / 0.6);
+  font-size: 0.9375rem;
 }
-.dock nav { display: grid; gap: 2px; }
+.sheet > header { display: flex; align-items: center; justify-content: space-between; margin: -4px -8px 10px 0; }
+.sheet h2 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.015em; }
+.sheet h3 { font-size: 1rem; font-weight: 600; }
+.sheet code { font: 0.8125rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.fine,
+.sheet small { color: var(--ink-soft); font-size: 0.8125rem; }
 
-.port-button {
-  display: grid;
-  grid-template-columns: 22px 1fr;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  min-height: 44px;
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 160ms cubic-bezier(0.25, 1, 0.5, 1), border-color 160ms cubic-bezier(0.25, 1, 0.5, 1), color 160ms cubic-bezier(0.25, 1, 0.5, 1);
-}
+.message { display: block; margin-bottom: 12px; padding: 10px 12px; border-radius: 9px; background: var(--well); }
+.message:empty { display: none; }
+.direct { display: block; margin: -4px 0 14px; }
 
-.port-button::before {
-  content: attr(data-index);
-  color: var(--muted);
-  font: 650 0.65rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-variant-numeric: tabular-nums;
-}
-.port-button span { display: grid; gap: 3px; min-width: 0; }
-.port-button strong { color: inherit; font-size: 0.76rem; font-weight: 650; }
-@media (hover: hover) {
-  .port-button:hover { border-color: var(--line); background: var(--surface-raised); color: var(--ink); }
-}
-.port-button:active { background: var(--surface); }
-.port-button.is-active { border-color: var(--accent); background: var(--accent-fill); color: var(--ink); }
-.port-button.is-active::before { color: var(--accent); }
-
-.controls {
-  position: fixed;
-  z-index: var(--z-chrome);
-  left: 50%;
-  bottom: 16px;
+.host-list { display: grid; gap: 2px; margin: 0 -10px; padding: 0; list-style: none; }
+.host-list li { display: flex; align-items: center; gap: 6px; padding-right: 10px; border-radius: 10px; }
+.host-list li.is-current { background: var(--well); }
+.host-list li > button:first-child {
   display: flex;
-  gap: 18px;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  min-height: 52px;
   padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--chrome);
-  color: var(--muted);
-  font: 0.65rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-  white-space: nowrap;
-  transform: translateX(-50%);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
 }
-.controls b { color: var(--ink); font-weight: 650; }
+.host-list span { display: grid; min-width: 0; }
+.host-list strong { font-weight: 500; }
+.host-list small { overflow-wrap: anywhere; }
+.host-list small b { color: var(--ink); font-weight: 500; }
+@media (hover: hover) {
+  .host-list li:not(.is-current) > button:first-child:hover { background: var(--well); }
+}
+.fine { margin-top: 8px; }
+
+.install,
+.sheet details,
+.qr,
+.controls { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.install p { margin: 4px 0 12px; color: var(--ink-soft); }
+.install-line { display: flex; gap: 8px; margin-bottom: 12px; }
+.install-line code {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  overflow-x: auto;
+  border-radius: 9px;
+  background: var(--room);
+  white-space: nowrap;
+  scrollbar-width: none;
+  user-select: all;
+}
+/* Once attached, the setup steps are an answered question. */
+.is-connected .install { display: none; }
+
+summary { font-weight: 500; cursor: pointer; }
+form { display: grid; gap: 12px; margin-top: 14px; }
+form label { display: grid; gap: 5px; color: var(--ink-soft); font-size: 0.875rem; }
+form input,
+.sheet select {
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 9px;
+  background: var(--well);
+  color: var(--ink);
+  font-size: 1rem;
+}
+form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.qr { text-align: center; }
+.qr svg { width: min(200px, 60%); height: auto; margin: 10px 0 6px; border-radius: 8px; }
+.qr code { display: block; overflow-wrap: anywhere; }
+
+.range { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin-top: 16px; }
+.range output { font-variant-numeric: tabular-nums; }
+.range input { grid-column: 1 / -1; width: 100%; height: 24px; margin: 0; accent-color: var(--solid); }
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 18px; }
+.toggle small { display: block; }
+.toggle output { font-size: 0.8125rem; font-weight: 500; }
+.toggle input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--solid); }
+.toggle select { max-width: 200px; }
+.air-swipe-settings[hidden] { display: none; }
+#air-swipe-video { display: none; width: 100%; margin-top: 14px; border-radius: 10px; background: var(--room); transform: scaleX(-1); }
+.has-air-swipe #air-swipe-video { display: block; }
+
+.controls { display: grid; gap: 6px; }
+.controls div { display: flex; justify-content: space-between; gap: 16px; }
+.controls dt { color: var(--ink-soft); }
+.controls dd { text-align: right; }
+
+/* ---- The startup window ---- */
+
+/* It floats over a cube that already works, so there is no backdrop and nothing outside
+   it stops taking clicks. */
+.startup {
+  position: fixed;
+  top: calc(50% + var(--bar) / 2);
+  left: 50%;
+  display: grid;
+  gap: 16px;
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100dvh - var(--bar) - 20px);
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--sheet);
+  box-shadow: 0 18px 50px -12px rgb(0 0 0 / 0.6);
+  transform: translate(-50%, -50%);
+}
+.startup:has(.startup-net) {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  width: min(740px, calc(100vw - 24px));
+}
+.startup h2 { font-size: 1.125rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
+.startup small { color: var(--ink-soft); font-size: 0.8125rem; font-weight: 400; }
+
+.startup-choices { display: grid; gap: 8px; }
+.startup-choice {
+  display: grid;
+  gap: 1px;
+  padding: 12px 16px;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: var(--well);
+  text-align: left;
+}
+.startup-choice strong { font-weight: 500; }
+
+/* The cube unfolded, so where a tab goes is seen rather than read. */
+.startup-net {
+  display: grid;
+  grid-template-columns: repeat(var(--sides), minmax(0, 1fr));
+  grid-template-rows: repeat(3, 62px);
+  gap: 4px;
+  perspective: 700px;
+}
+.startup-cell {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 10px;
+  overflow: hidden;
+  border: 1.5px solid transparent;
+  border-radius: 8px;
+  background: var(--room);
+  text-align: left;
+}
+.startup-cell small { font-size: 0.75rem; line-height: 1.1; }
+.startup-cell span {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.2;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.startup-cell i { margin-right: 6px; }
+.startup-cell[aria-pressed="true"] { border-color: var(--solid); background: color-mix(in oklab, var(--solid) 16%, var(--room)); }
+/* It unfolds once, as the window opens. Redrawing it for a pick must not play it again. */
+.startup-net.is-unfolding .startup-cell { animation: unfold 260ms cubic-bezier(0.25, 1, 0.5, 1) backwards; }
+.startup-cell[data-fold="up"] { --folded: rotateX(-90deg); transform-origin: 50% 100%; }
+.startup-cell[data-fold="down"] { --folded: rotateX(90deg); transform-origin: 50% 0; }
+.startup-cell[data-fold="side"] { --folded: rotateY(-90deg); transform-origin: 0 50%; }
+@keyframes unfold { from { transform: var(--folded); } }
+
+.startup-tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
+  align-content: start;
+  gap: 2px 8px;
+  min-height: 100px;
+  margin: 0 -8px;
+  padding: 3px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.startup-tab {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(64px, auto);
+  gap: 10px;
+  align-items: center;
+  min-height: 46px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+}
+.startup-tab span { display: grid; }
+.startup-tab strong,
+.startup-tab small { overflow: hidden; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.startup-tab strong { font-size: 0.875rem; font-weight: 500; }
+.startup-tab small,
+.startup-tab em { color: var(--ink-soft); font-size: 0.75rem; font-style: normal; }
+.startup-tab b { color: var(--solid); font-size: 0.75rem; font-weight: 500; text-align: right; }
+
+/* The same square as everywhere else, with the word for it beside it in the list. */
+.startup i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--line); }
+.startup i[data-status="blocked"] { background: var(--bad); }
+.startup i[data-status="done"] { background: var(--solid); }
+.startup i[data-status="working"] { background: var(--busy); }
+.startup i[data-status="shell"] { background: none; box-shadow: inset 0 0 0 1.5px var(--line); }
+
+.startup footer { display: flex; gap: 6px; align-items: center; }
+.startup footer label { display: flex; gap: 9px; align-items: center; min-height: 38px; margin-right: auto; color: var(--ink-soft); font-size: 0.875rem; cursor: pointer; }
+.startup footer input { width: 18px; height: 18px; margin: 0; accent-color: var(--solid); }
+.startup footer .solid { padding-inline: 26px; }
+@media (hover: hover) {
+  .startup-choice:hover,
+  .startup-cell:hover { border-color: var(--ink-soft); }
+  .startup-tab:hover { background: var(--well); }
+}
+
+/* ---- Air swipe: a raised hand has been seen, so a swipe will land ---- */
+
+.swipe-ready {
+  position: fixed;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: min(220px, calc(100% - 32px));
+  opacity: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+.swipe-ready::after { content: ""; width: 100%; height: 5px; border-radius: 3px; background: var(--solid); }
+.is-swipe-ready .swipe-ready { opacity: 1; }
+.swipe-ready span { padding: 5px 10px; border-radius: 7px; background: var(--sheet); font-size: 0.875rem; font-weight: 500; }
+
+/* ---- Terminal keys, for a soft keyboard that has none ---- */
+
+.key-row {
+  position: fixed;
+  inset: auto 0 var(--kb-inset, 0px);
+  display: flex;
+  gap: 5px;
+  padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  overflow-x: auto;
+  background: var(--room);
+  scrollbar-width: none;
+}
+/* Share the width so every key, including the way out, stays on a narrow phone. */
+.key-row button {
+  flex: 1 1 auto;
+  min-width: 32px;
+  max-width: 80px;
+  min-height: 40px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--sheet);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.key-row button:active { background: var(--line); }
+.key-row button[aria-pressed="true"] { background: var(--solid); color: var(--on-solid); }
 
 .sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
-  padding: 0;
   margin: -1px;
   overflow: hidden;
-  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
-  border: 0;
+}
+.on-coarse { display: none; }
+
+/* ---- Small screens ---- */
+
+/* Too narrow for words beside the cube, so they go in one line above it, and the list
+   gets a surface of its own where the cube turns behind it. */
+@media (min-width: 761px) and (max-width: 1000px) and (min-height: 521px) {
+  .intro { left: 0; right: 0; top: var(--bar); bottom: auto; width: auto; text-align: center; }
+  .intro h1 { display: none; }
+  .dock { padding: 4px; border-radius: 13px; background: var(--sheet); }
 }
 
 @media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
@@ -796,68 +630,65 @@ body.is-dragging { cursor: grabbing; }
      height that is always actually visible, so the cube holds its shape. */
   :root { --cube: min(77vw, calc(100svh - 156px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 500px); }
   .viewport { bottom: calc(72px + env(safe-area-inset-bottom)); }
-  .dock {
-    inset: auto max(10px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-    width: auto;
-    padding: 4px;
-    overflow-x: auto;
-    transform: none;
-    scrollbar-width: none;
-  }
-  .dock::-webkit-scrollbar { display: none; }
-  .dock nav { display: flex; width: max-content; }
-  .port-button { grid-template-columns: 18px 1fr; width: 96px; }
-  .port-button strong { font-size: 0.875rem; }
-    .controls { display: none; }
-  .status-banner { top: 8px; max-width: calc(100% - 16px); font-size: 0.65rem; }
   .is-terminal-focused .viewport { bottom: calc(var(--kb-inset, 0px) + var(--key-row-h)); }
   /* Shrink the cube to whatever the keyboard leaves; the focused face is already
      frontal, so it reads as a flat terminal above the keys. */
   body.is-keyboard {
     --cube: min(88vw, calc(var(--vvh, 100dvh) - 56px - env(safe-area-inset-top) - var(--key-row-h) - 24px));
   }
+
+  /* The faces become one row along the bottom edge. */
+  .dock {
+    inset: auto 0 max(12px, env(safe-area-inset-bottom));
+    padding: 0 max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+    overflow-x: auto;
+    transform: none;
+    scrollbar-width: none;
+  }
+  .dock nav { display: flex; width: max-content; margin: 0 auto; }
+  /* Names alone, so six of them fit across a phone. */
+  .port-button { min-height: 44px; padding: 11px 10px; }
+  .port-button::before { content: none; }
+  .intro { left: 20px; bottom: calc(72px + env(safe-area-inset-bottom)); width: 180px; }
+}
+
+@media (max-width: 760px) {
+  .intro { right: 20px; width: auto; text-align: center; }
+  .intro h1 { font-size: 1.125rem; }
+  .intro p { margin-top: 2px; font-size: 0.875rem; }
 }
 
 @media (max-width: 520px) {
-  .masthead { padding-right: max(14px, env(safe-area-inset-right)); padding-left: max(14px, env(safe-area-inset-left)); }
-  /* The connection chip earns the space the workspace label was using. */
-  .brand small { display: none; }
-  .settings-button { min-height: 44px; font-size: 0.875rem; }
-  .settings-panel { inset: calc(64px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) auto max(10px, env(safe-area-inset-left)); width: auto; max-height: calc(100dvh - 76px - env(safe-area-inset-top)); }
-  .connect-chip { min-height: 44px; font-size: 0.7rem; }
-  .connect-chip span { max-width: 11ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Bottom sheet: a phone-height form is easier to reach from the bottom edge. */
-  .connect-panel {
-    inset: auto 0 0 0;
-    translate: none;
+  .topbar { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); gap: 2px; }
+  .brand { font-size: 1.0625rem; white-space: nowrap; }
+  .solid, .outline, .quiet, .status { min-height: 44px; padding: 0 12px; }
+  .status.is-invite { min-height: 38px; }
+  .status small { max-width: 9ch; }
+  /* A phone-height form is easier to reach from the bottom edge. */
+  .sheet {
+    inset: auto 0 0;
     width: auto;
     max-height: 88dvh;
-    border-width: 1px 0 0;
-    border-radius: 12px 12px 0 0;
-    padding-bottom: max(16px, env(safe-area-inset-bottom));
+    padding-bottom: max(22px, env(safe-area-inset-bottom));
+    border-radius: 18px 18px 0 0;
   }
-  .connect-panel button { min-height: 44px; }
-  .setting--range span,
-  .setting--toggle strong { font-size: 0.875rem; }
-  .setting--toggle small { font-size: 0.8rem; }
+}
+
+@media (max-width: 360px) {
+  .topbar { padding-left: 12px; padding-right: 2px; }
+  .brand { font-size: 0.9375rem; }
+  .topbar .quiet, .status { padding: 0 9px; font-size: 0.8125rem; }
 }
 
 @media (pointer: coarse) {
   .on-fine,
-  .connect-local { display: none; }
-  .on-coarse { display: inline; }
+  .install { display: none; }
+  .on-coarse { display: block; }
   .is-terminal-focused .dock { display: none; }
 }
-
 
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition-duration: 1ms !important;
-  }
-  /* A wake becomes an immediate state swap: the words and the elapsed counter carry
-     the progress, so nothing is lost by holding the indicator still. */
-  .wake-head i[data-tone="busy"] { animation: none; }
+  *::after { transition-duration: 1ms !important; transition-delay: 0s !important; animation: none !important; }
 }

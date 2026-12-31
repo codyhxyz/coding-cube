@@ -22,6 +22,7 @@ export function createRuntime(options = {}) {
     exposure,
     options.tailnet,
     options.gatewayOnly,
+    terminalGrid,
   );
   // Loopback keeps working for this machine while a second address serves the
   // tailnet, so exposing the cube never takes the desktop flow away.
@@ -38,7 +39,8 @@ export function createRuntime(options = {}) {
     terminalGrid,
     exposure,
     async start() {
-      await terminalGrid.prepare();
+      // Nothing is made in Herdr here. A face that needs a tab of its own makes it when it
+      // opens, so running the gateway never adds tabs nobody asked for.
       // Sequential, because port 0 lets the OS choose and the extra listeners have
       // to reuse whatever the first one was given.
       for (const [index, each] of servers.entries()) {

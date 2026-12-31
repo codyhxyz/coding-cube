@@ -38,3 +38,23 @@ Rules that follow, and that a change may not quietly break:
 Open the site in a private window — a browser that has never been here. If anything is red,
 if anything is named after a cloud vendor, or if the cube cannot be spun and typed into,
 that is a bug, and it outranks whatever else was in flight.
+
+## Testing the cube from another session
+
+On a computer that runs Herdr, the cube asks a person which tabs to open. That question is
+for people. It must never stop an agent that is testing something, so:
+
+- A browser driven by a script (Playwright, Puppeteer, anything with `navigator.webdriver`)
+  is not asked. Its six faces are plain shells, and nothing in Herdr is read or changed.
+- Chrome driven through the extension looks like a person. Open the cube with
+  `?start=shell` and it is not asked either.
+- `?start=ask` shows the window, `?start=existing` opens the tabs already running, and
+  `?start=new` opens the cube's own workspace. **The last two are the real, live Herdr
+  session.** Typing into `existing` types into somebody's working agent.
+- To test Herdr itself, give the gateway a throwaway one. Herdr finds its server through
+  `HOME`, so nothing done there can reach the real session. In two terminals:
+
+      export HOME="$(mktemp -d)"; unset HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH; herdr
+      HOME=<that directory> CODING_CUBE_HERDR="$(command -v herdr)" PORT=8099 CODING_CUBE_OPEN=0 npm start
+
+If a change adds another question to startup, it owes scripts the same way past it.

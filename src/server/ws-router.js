@@ -61,7 +61,7 @@ export function mountTerminalSocket(httpServer, terminalGrid, webOrigin, token, 
     // time this runs; there is nothing to do but not die.
     ws.on('error', (error) => console.error(`terminal socket error: ${error.message}`));
 
-    const attach = (face, slot) => terminalGrid.attach(face, slot, ws).catch((error) => {
+    const attach = (face, slot, tab) => terminalGrid.attach(face, slot, ws, tab).catch((error) => {
       console.error('terminal attach failed:', error);
       if (ws.readyState === ws.OPEN) ws.send(`\r\n\x1b[31m${error.message}\x1b[0m\r\n`);
       ws.close(1011, 'terminal attach failed');
@@ -69,7 +69,7 @@ export function mountTerminalSocket(httpServer, terminalGrid, webOrigin, token, 
 
     const face = routeValue(req, requestUrl, 'face');
     if (requestUrl.pathname === '/ws/pty' || face !== null) {
-      attach(face, routeValue(req, requestUrl, 'slot'));
+      attach(face, routeValue(req, requestUrl, 'slot'), routeValue(req, requestUrl, 'tab'));
       return;
     }
     // Only X-Amzn-Bedrock-AgentCore-Runtime-Custom-* params are documented to
@@ -99,12 +99,10 @@ function waitForHello(ws, attach) {
     settled = true;
     clearTimeout(timer);
     ws.off('message', onMessage);
-    // terminal-grid registers its own message listener inside attach(), so replay
-    // only once that listener exists and only if the attach actually succeeded.
-    attach(target?.face ?? null, target?.slot ?? null).then((session) => {
-      if (!session) return;
-      for (const [raw, isBinary] of pending) ws.emit('message', raw, isBinary);
-    });
+    // attach() is listening by the time it returns its promise, and holds what it hears
+    // until there is a terminal, so these keep their place ahead of whatever comes next.
+    attach(target?.face ?? null, target?.slot ?? null);
+    for (const [raw, isBinary] of pending) ws.emit('message', raw, isBinary);
   };
 
   const onMessage = (raw, isBinary) => {
