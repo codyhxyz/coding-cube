@@ -58,6 +58,18 @@ function checkThrow() {
   assert.ok(Math.abs(jittery - speed) < 8, `one late event must not change the throw: ${jittery} against ${speed}`);
   assert.equal(throwAt(steady, 400), 0, 'a hand that stops first puts the cube down');
   assert.ok(throwAt([[4000, 16]], 17) <= 540, 'a throw has a top speed');
+  assert.ok(throwAt([[40, 90], [80, 180]], 185) > 60, 'a flick on a page that hears from the hand every 90ms is still a flick');
+
+  const put = createOrientation();
+  put.grab(0, 0, 0);
+  put.drag(20, 0, 8);
+  put.stop();
+  put.step(9);
+  const held = put.shown.turn;
+  put.drag(200, 0, 16);
+  put.release(17);
+  assert.equal(put.step(18), false);
+  assert.deepEqual(put.shown.turn, held, 'after stop() the hand has let go');
 }
 
 function checkSettling() {
@@ -66,6 +78,17 @@ function checkSettling() {
   let now = 0;
   while (cube.step(now)) now += 16;
   assert.ok(now > 9000 && now < 11000, `a full throw settles in about ten seconds, not ${now}ms`);
+
+  const again = createOrientation({ view: { x: 0, y: 0 } });
+  for (let time = 0; time <= 1000; time += 20) {
+    again.spin(0, 30);
+    again.step(time);
+  }
+  assert.ok(toView(again.shown.turn).y > 25, 'a cube spun again before every frame still turns');
+  const weightless = createOrientation({ settleSeconds: 0 });
+  weightless.spin(0, 30);
+  assert.equal(weightless.step(0), false, 'with no momentum a push goes nowhere');
+  assert.ok(weightless.shown.turn.every(Number.isFinite));
 
   let started = now;
   cube.spin(6, 0, DRIFT);
@@ -162,7 +185,7 @@ function checkFaces() {
 async function checkCells() {
   const theme = Object.fromEntries(['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']
     .flatMap((name, i) => [[name, `#0000${10 + i}`], [`bright${name[0].toUpperCase()}${name.slice(1)}`, `#0000${20 + i}`]]));
-  Object.assign(theme, { foreground: '#ffeedd', background: '#01020300' });
+  Object.assign(theme, { foreground: '#ffeedd', background: '#01020300', cursor: '#040506' });
   const colours = palette(theme);
   assert.equal(colours.length, 256);
   assert.equal(colours[196], pack(0xff0000));
@@ -191,6 +214,42 @@ async function checkCells() {
   assert.equal(source.cursor(), null, 'a hidden cursor is hidden');
   await new Promise((done) => term.write('\x1bc', done));
   assert.ok(source.cursor(), 'a reset terminal shows its cursor again');
+  const write = (text) => new Promise((done) => term.write(text, done));
+  const first = () => {
+    let found;
+    source.read((x, y, chars, width, fg, bg) => { found ??= [fg, bg]; });
+    return found;
+  };
+  await write('\x1bc\x1b[1;7;31mX');
+  assert.deepEqual(first(), [pack(0x010203), colours[1]], 'bold does not brighten what inverse video made the background');
+  await write('\x1bc\x1b[1;7;31;42mX');
+  assert.deepEqual(first(), [colours[10], colours[1]], 'and does brighten what it made the text');
+
+  await write('\x1bc\x1b[?25l');
+  const late = xtermSource(term, theme);
+  assert.equal(late.cursor(), null, 'a cursor hidden before anybody looked is hidden');
+  await write('\x1b[!p');
+  assert.ok(late.cursor(), 'a soft reset shows it');
+  late.dispose();
+
+  // Synchronized output: nothing is shown until the program says it is done, or a second on.
+  assert.equal(source.held, false);
+  await write('\x1b[?2026hhalf a screen');
+  assert.equal(source.held, true, 'an update in progress is held back');
+  await write('\x1b[?2026l');
+  assert.equal(source.held, false);
+  await write('\x1b[?2026h');
+  changes = 0;
+  await new Promise((done) => setTimeout(done, 1100));
+  assert.equal(source.held, false, 'an update that never ends is shown anyway');
+  assert.ok(changes > 0);
+
+  const replies = [];
+  term.onData((data) => replies.push(data));
+  await write('\x1b]10;?\x07\x1b]11;?\x1b\\\x1b]4;1;?;300;?\x07\x1b]11;#ffffff\x07');
+  assert.deepEqual(replies, [
+    '\x1b]10;rgb:ffff/eeee/dddd\x1b\\', '\x1b]11;rgb:0101/0202/0303\x1b\\', '\x1b]4;1;rgb:0000/0000/1111\x1b\\',
+  ], 'a program asking what colours it is on is told');
   source.dispose();
   term.dispose();
 }

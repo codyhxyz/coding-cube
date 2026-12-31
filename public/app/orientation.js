@@ -148,14 +148,13 @@ export function createOrientation({ view = { x: -22, y: 34 }, settleSeconds = 10
     // that stops before letting go puts the cube down.
     release(time) {
       if (!samples) return;
-      const recent = samples.filter((sample) => time - sample.time <= WINDOW_MS);
+      const end = samples.at(-1);
+      // A page that is struggling hears from the hand less often than the window is long.
+      const start = samples.find((sample) => sample !== end && time - sample.time <= WINDOW_MS) ?? samples.at(-2);
       samples = null;
-      if (recent.length > 1 && this.settleSeconds > 0) {
-        const seconds = Math.max(8, time - recent[0].time) / 1000;
-        this.spin(
-          (-(recent.at(-1).y - recent[0].y) * DEGREES_PER_PIXEL) / seconds,
-          ((recent.at(-1).x - recent[0].x) * DEGREES_PER_PIXEL) / seconds,
-        );
+      if (start && time - end.time <= WINDOW_MS) {
+        const seconds = Math.max(8, time - start.time) / 1000;
+        this.spin((-(end.y - start.y) * DEGREES_PER_PIXEL) / seconds, ((end.x - start.x) * DEGREES_PER_PIXEL) / seconds);
       }
       onChange();
     },
@@ -163,7 +162,8 @@ export function createOrientation({ view = { x: -22, y: 34 }, settleSeconds = 10
     spin(x, y, kind = THROW) {
       const speed = Math.hypot(x, y);
       const scale = speed > kind.top ? kind.top / speed : 1;
-      still();
+      ease = null;
+      if (!this.coasting) last = null; // or one spun again every frame would never get going
       coasting = kind;
       velocity = [x * scale, y * scale];
       onChange();
@@ -201,6 +201,8 @@ export function createOrientation({ view = { x: -22, y: 34 }, settleSeconds = 10
         const eased = progress(ease, now);
         target = slerp(ease.from, ease.to, eased);
         if (eased === 1) ease = null;
+      } else if (!this.settleSeconds) {
+        still();
       } else if (this.paused) {
         last = null;
       } else if (this.coasting) {

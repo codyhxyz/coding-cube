@@ -15,6 +15,30 @@ const COLOUR = 1 << 21;
 const SOLID = 1 << 22;
 const EXACT = 1 << 23; // meets its neighbours, so it is drawn to the cell's edge and no further
 const CURSORS = 1 << 6; // a style of its own, where the character is a cursor's shape
+const SMALLEST_ATLAS = 512;
+
+// Shapes no ordinary font has, as xterm draws them: from U+E0B0, one cell each. An outline
+// says so, and the last two numbers are how far it stays from the left and the right.
+const BACKSLASH = ['M-.5,-.5 L1.5,1.5', true, 1, 1];
+const SLASH = ['M1.5,-.5 L-.5,1.5', true, 1, 1];
+const POWERLINE = [
+  ['M0,0 L1,.5 L0,1', false, 0, 2],
+  ['M-1,-.5 L1,.5 L-1,1.5', true, 1, 1],
+  ['M1,0 L0,.5 L1,1', false, 2, 0],
+  ['M2,-.5 L0,.5 L2,1.5', true, 1, 1],
+  ['M0,0 L0,1 C.552,1,1,.776,1,.5 C1,.224,.552,0,0,0', false, 0, 1],
+  ['M.2,1 C.422,1,.8,.826,.78,.5 C.8,.174,.422,0,.2,0', true, 0, 1],
+  ['M1,0 L1,1 C.448,1,0,.776,0,.5 C0,.224,.448,0,1,0', false, 1, 0],
+  ['M.8,1 C.578,1,.2,.826,.22,.5 C.2,.174,.578,0,.8,0', true, 1, 0],
+  ['M-.5,-.5 L1.5,1.5 L-.5,1.5', false, 0, 0],
+  BACKSLASH,
+  ['M1.5,-.5 L-.5,1.5 L1.5,1.5', false, 0, 0],
+  SLASH,
+  ['M1.5,-.5 L-.5,1.5 L-.5,-.5', false, 0, 0],
+  SLASH,
+  ['M-.5,-.5 L1.5,1.5 L1.5,-.5', false, 0, 0],
+  BACKSLASH,
+];
 
 const PANEL_VERTEX = `#version 300 es
 in vec2 corner;
@@ -92,12 +116,13 @@ function measureFont(brush, font) {
 
 /** A cell in CSS pixels, for working out how many fit. */
 export function cellSize(font) {
-  const { width, height, ratio } = measureFont(new OffscreenCanvas(1, 1).getContext('2d'), font);
+  const { width, height, ratio } = measureFont(document.createElement('canvas').getContext('2d'), font);
   return { width: width / ratio, height: height / ratio };
 }
 
 /**
- * Null where there is no WebGL2, which is the caller's to deal with.
+ * Null where there is no WebGL2, and onLost(true) when the GPU is taken away: something else
+ * has to show the faces then. onLost(false) says they are back.
  *
  * pose(now)      called once per frame: { turn, scale, push, cube, opacity, more }. `cube`
  *                is the width of a side in CSS pixels; `more` asks for another frame
@@ -105,13 +130,14 @@ export function cellSize(font) {
  * onMetrics()    a cell or the canvas changed size, so grids need fitting again. A frame is
  *                drawn as soon as it returns
  */
-export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, onMetrics = () => {} }) {
+export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, onMetrics = () => {}, onLost = () => {} }) {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
 
   let faces = [];
   let frame = 0;
   let metrics;
+  let size; // of the canvas, in CSS pixels
   let atlas;
   let programs;
   let ratioQuery;
@@ -120,7 +146,7 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
 
   // ---- Glyphs ----
 
-  const brush = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+  const brush = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
 
   function measure() {
     metrics = measureFont(brush, font);
@@ -131,15 +157,16 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
   }
 
   // Emptied and refilled on demand: when it is full, and when the pixels it was drawn for or
-  // the context that held it are gone.
+  // the context that held it are gone. `used` is how much of it the frame that refilled it
+  // needed, so it is null until that frame is done.
   function resetAtlas(height) {
     if (atlas) gl.deleteTexture(atlas.texture);
-    atlas = { texture: gl.createTexture(), height, known: new Map(), column: 0, row: 0, stale: true };
+    atlas = { texture: gl.createTexture(), height, known: new Map(), column: 0, row: 0, stale: true, used: null };
     gl.bindTexture(gl.TEXTURE_2D, atlas.texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, ATLAS_WIDTH, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 2);
-    for (const face of faces) for (const grid of face.grids) grid.dirty = true;
+    for (const face of faces) for (const grid of face.grids) grid.lost = true;
   }
 
   function glyph(chars, cells, style) {
@@ -156,14 +183,24 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
       atlas.column = 0;
       atlas.row += 1;
     }
-    if ((atlas.row + 1) * metrics.slotHeight > atlas.height) {
-      resetAtlas(Math.min(atlas.height * 2, gl.getParameter(gl.MAX_TEXTURE_SIZE)));
+    // Full, it starts again with what is on show, at half the size and then as big as that
+    // turns out to need: twice over, or the next new character would fill it again.
+    const largest = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    const refilling = atlas.used === null;
+    const room = refilling && atlas.height < largest ? atlas.height / 2 : atlas.height;
+    if ((atlas.row + 1) * metrics.slotHeight > room) {
+      if (refilling && atlas.height === largest) {
+        if (!atlas.full) console.error('More different characters are on show than this GPU has room for; some are left blank');
+        atlas.full = true;
+        return null;
+      }
+      resetAtlas(refilling ? Math.min(atlas.height * 2, largest) : Math.max(SMALLEST_ATLAS, atlas.height / 2));
       return glyph(chars, cells, style);
     }
     const x = atlas.column * metrics.slotWidth;
     const y = atlas.row * metrics.slotHeight;
     atlas.column += width;
-    const joins = /^[\u2500-\u259f\ue0b0-\ue0b7]/.test(chars);
+    const joins = /^[\u2500-\u259f\ue0b0-\ue0bf]/.test(chars);
     const image = drawGlyph(chars, width, style, joins);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, image);
@@ -194,7 +231,6 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
     if (style & STYLE.OVERLINE) brush.fillRect(0, 0, span, line);
     brush.font = fontFor(style);
     if (style & CURSORS) {
-      if (chars === CURSOR.BLOCK) brush.fillRect(0, 0, span, height);
       if (chars === CURSOR.BAR) brush.fillRect(0, 0, line, height);
       if (chars === CURSOR.UNDERLINE) brush.fillRect(0, height - line, span, line);
       if (chars === CURSOR.OUTLINE) {
@@ -202,6 +238,15 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
         brush.strokeStyle = '#fff';
         brush.strokeRect(line / 2, line / 2, span - line, height - line);
       }
+    } else if (chars >= '\ue0b0' && joins) {
+      const [d, outline, left, right] = POWERLINE[chars.charCodeAt(0) - 0xe0b0];
+      const pixel = (font.size / 12) * ratio;
+      const shape = new Path2D();
+      shape.addPath(new Path2D(d), { a: metrics.width - ((left + right) * pixel) / 2, d: height, e: (left * pixel) / 2 });
+      brush.lineWidth = pixel;
+      brush.strokeStyle = '#fff';
+      if (outline) brush.stroke(shape);
+      else brush.fill(shape);
     } else if (joins) {
       // These have to meet the row above and below, and how much of a line they fill is up
       // to the font. So the tallest of their kind is stretched to just past the cell.
@@ -235,8 +280,9 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
 
   function resize() {
     const ratio = devicePixelRatio;
-    canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
-    canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    size = canvas.getBoundingClientRect(); // clientWidth is rounded, and zoom makes fractions
+    canvas.width = Math.max(1, Math.round(size.width * ratio));
+    canvas.height = Math.max(1, Math.round(size.height * ratio));
     if (metrics.ratio !== ratio) {
       watchRatio();
       measure();
@@ -270,7 +316,7 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     atlas = null;
-    resetAtlas(512);
+    resetAtlas(SMALLEST_ATLAS);
     for (const face of faces) prepare(face);
   }
 
@@ -295,7 +341,7 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 12, 8);
     gl.vertexAttribDivisor(1, 1);
-    grid.dirty = true;
+    grid.lost = true;
   }
 
   function release(face) {
@@ -305,7 +351,8 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
   }
 
   function releaseGrid(grid) {
-    grid.source.onChange = () => {};
+    // Another face may have taken the source over since.
+    if (grid.source.onChange === grid.changed) grid.source.onChange = () => {};
     gl.deleteVertexArray(grid.array);
     gl.deleteBuffer(grid.buffer);
   }
@@ -321,6 +368,7 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
     let under = 0;
     let over = cells * 3;
     grid.dirty = false;
+    grid.lost = false;
     source.read((x, y, chars, width, fg, bg, style) => {
       const at = x | (y << 10);
       if (bg) {
@@ -331,18 +379,19 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
       }
       const lines = style & (STYLE.UNDERLINE | STYLE.STRIKE | STYLE.OVERLINE);
       if ((chars && chars !== ' ') || lines) {
-        const { place, flags } = glyph(chars, width, style & ~STYLE.DIM);
-        data[over] = at | flags;
-        data[over + 1] = place;
+        const found = glyph(chars, width, style & ~STYLE.DIM);
+        if (!found) return;
+        data[over] = at | found.flags;
+        data[over + 1] = found.place;
         data[over + 2] = style & STYLE.DIM ? (fg & 0x00ffffff) | 0x80000000 : fg;
         over += 3;
       }
     });
     const cursor = source.cursor();
-    if (cursor) {
-      const { place, flags } = glyph(cursor.shape, 1, CURSORS);
-      data[over] = cursor.x | (cursor.y << 10) | flags;
-      data[over + 1] = place;
+    const shape = cursor && glyph(cursor.shape, 1, CURSORS);
+    if (shape) {
+      data[over] = cursor.x | (cursor.y << 10) | shape.flags;
+      data[over + 1] = shape.place;
       data[over + 2] = cursorInk;
       over += 3;
     }
@@ -353,24 +402,27 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW, 0, used);
   }
 
-  // A reset empties the atlas under grids already filled, so they are all filled again. Each
-  // time round it is twice the size, until it is as big as the GPU allows.
+  // `dirty` is out of date, which can wait for a program to finish what it is drawing. `lost`
+  // is not there at all, which cannot. A reset empties the atlas under grids already filled,
+  // so they are filled again, until a round goes by without one.
   function fillStale(shown) {
-    for (let round = 0; round < 8; round += 1) {
-      const before = atlas;
-      for (const face of shown) for (const grid of face.grids) if (grid.dirty) fill(grid);
-      if (atlas === before) return;
-    }
-    throw new RangeError('More different characters are on show than one glyph atlas can hold');
+    let before;
+    do {
+      before = atlas;
+      for (const face of shown) {
+        for (const grid of face.grids) if (grid.lost || (grid.dirty && !grid.source.held)) fill(grid);
+      }
+    } while (atlas !== before);
+    atlas.used ??= atlas.row;
   }
 
   function draw(now) {
     frame = 0;
     const view = pose(now);
     const opacity = view.opacity ?? 1;
-    const size = { width: canvas.clientWidth, height: canvas.clientHeight, originY };
+    const area = { width: size.width, height: size.height, originY };
     for (const face of faces) {
-      face.matrix = faceMatrix(face.place, view, size);
+      face.matrix = faceMatrix(face.place, view, area);
       face.facing = isFacing(face.matrix);
       face.shown = face.facing || opacity < 1;
     }
@@ -421,13 +473,14 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
     event.preventDefault(); // or the browser never offers it back
     cancelAnimationFrame(frame);
     frame = 0;
-  };
-  const restored = () => {
-    start();
-    request();
+    onLost(true);
   };
   canvas.addEventListener('webglcontextlost', lost);
-  canvas.addEventListener('webglcontextrestored', restored);
+  canvas.addEventListener('webglcontextrestored', () => {
+    start();
+    onLost(false);
+    request();
+  });
 
   const api = {
     frames: 0,
@@ -454,31 +507,22 @@ export function createCubeCanvas({ canvas, font, colours, originY, pose, shell, 
       face.glass = pane;
       face.grids = grids.map((grid) => ({ ...grid, count: 0, dirty: true }));
       for (const grid of face.grids) {
-        grid.source.onChange = () => {
+        grid.changed = () => {
           grid.dirty = true;
           if (face.shown) request();
         };
+        grid.source.onChange = grid.changed;
         if (!gl.isContextLost()) prepareGrid(grid);
       }
       request();
     },
-    dispose() {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      ratioQuery.removeEventListener('change', resize);
-      canvas.removeEventListener('webglcontextlost', lost);
-      canvas.removeEventListener('webglcontextrestored', restored);
-      faces.forEach(release);
-      faces = [];
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-    },
   };
 
+  size = canvas.getBoundingClientRect();
   measure();
   watchRatio();
   start();
-  const observer = new ResizeObserver(resize);
-  observer.observe(canvas);
+  new ResizeObserver(resize).observe(canvas);
   return api;
 }
 
