@@ -5,7 +5,7 @@ const here = import.meta.dirname; const SITE = path.join(here, '../site/dist');
 if (!fs.existsSync(SITE)) throw new Error('Build the site first: node site/build.mjs');
 const OUT = path.join(here, 'out'); fs.mkdirSync(OUT, { recursive: true });
  const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/json' };
-const rec = JSON.parse(fs.readFileSync(path.join(here, 'session.json')));
+const session = JSON.parse(fs.readFileSync(path.join(here, 'session.json')));
 const server = http.createServer((q, r) => {
   const u = new URL(q.url, 'http://x').pathname; 
   if (u === '/health') return r.setHeader('content-type', 'application/json'), r.end('{"ok":true,"service":"coding-cube"}');
@@ -17,7 +17,7 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 export const CSS = `.masthead,.dock,.controls,.status-banner,.wake,.key-row,.swipe-ready{display:none!important}
 .viewport{inset:0!important} *{transition:none!important} .xterm-scrollable-element>.scrollbar{opacity:0!important}
 #cap{position:fixed;z-index:9;inset:0;pointer-events:none;color:#eef3f9;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}`;
-export async function open({ width, height, scale, cube = 580, css = '' }) {
+export async function open({ width, height, scale, cube = 580, css = '', rec = session }) {
   const b = await chromium.launch({ args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
   const p = await b.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
   p.on('pageerror', (e) => console.error('PAGE', e.message));
