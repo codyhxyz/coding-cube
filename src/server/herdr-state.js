@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import net from 'node:net';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import {
   clampFaceCount,
@@ -7,8 +8,7 @@ import {
   MAX_FACE_COUNT,
   MIN_FACE_COUNT,
 } from '../../public/app/face-count.js';
-// One definition of "what is this thing actually called", shared with the page — see
-// plainLabel() for the "[1] Face 1" herdr reports for a tab created as "Face 1".
+// See plainLabel() for the "[1] Face 1" reported for a tab created as "Face 1".
 import { plainLabel } from '../../public/app/herdr.js';
 
 export { clampFaceCount, DEFAULT_FACE_COUNT, MAX_FACE_COUNT, MIN_FACE_COUNT } from '../../public/app/face-count.js';
@@ -113,7 +113,7 @@ export function cubeSetupPlan(envelope, workspaceLabel = DEFAULT_WORKSPACE, face
   const snapshot = envelope?.result?.snapshot;
   if (!snapshot) throw new Error('HerdR snapshot is missing');
 
-  const workspaces = snapshot.workspaces.filter((workspace) => plainLabel(workspace) === workspaceLabel);
+  const workspaces = labelled(snapshot.workspaces, workspaceLabel);
   if (workspaces.length > 1) {
     throw new Error(`expected at most one HerdR workspace named "${workspaceLabel}"; found ${workspaces.length}`);
   }
@@ -124,12 +124,12 @@ export function cubeSetupPlan(envelope, workspaceLabel = DEFAULT_WORKSPACE, face
   const tabs = snapshot.tabs.filter(({ workspace_id }) => workspace_id === workspaceId);
   const createFaces = [];
   for (const face of allFaces) {
-    const matches = tabs.filter((tab) => plainLabel(tab) === `Face ${face}`);
+    const matches = labelled(tabs, `Face ${face}`);
     if (matches.length > 1) throw new Error(`HerdR workspace "${workspaceLabel}" contains duplicate tabs named "Face ${face}"`);
     if (!matches.length) createFaces.push(face);
   }
 
-  const seed = createFaces.length === count && tabs.length === 1 && /^\d+$/.test(plainLabel(tabs[0])) ? tabs[0].tab_id : null;
+  const seed = createFaces.length === count && tabs.length === 1 && /^\d+$/.test(plainLabel(tabs[0], 1)) ? tabs[0].tab_id : null;
   return { workspaceId, renameTabId: seed, createFaces };
 }
 
@@ -137,7 +137,7 @@ function cubeState(envelope, workspaceLabel, faceCount = null) {
   return selectCubeFaces(envelope, workspaceLabel, faceCount).map(({ face, workspace, tab, pane }) => ({
     face,
     session: 'default',
-    workspace: plainLabel(workspace),
+    workspace: workspaceLabel,
     tabId: tab.tab_id,
     paneId: pane.pane_id,
     terminalId: pane.terminal_id,
@@ -161,6 +161,71 @@ async function runHerdr(executable, args) {
   return JSON.parse(stdout);
 }
 
+// Position is where the item sits in the list a person sees, so `items` has to be one
+// whole list: every workspace, or every tab of one workspace.
+function labelled(items, label) {
+  return items.filter((item, index) => plainLabel(item, index + 1) === label);
+}
+
+export function readHerdrSnapshot(executable) {
+  return runHerdr(executable, ['api', 'snapshot']);
+}
+
+// What the startup window needs to tell one tab from another at a glance, and nothing
+// else: what it is, which project, what state it is in, and who is working in it.
+// Ordered by who wants a person soonest, then by who changed most recently, because the
+// page fills the faces from the top of this list.
+const ATTENTION = ['blocked', 'done', 'working', 'idle'];
+
+export function listHerdrTabs(envelope, workspaceLabel = DEFAULT_WORKSPACE) {
+  const snapshot = envelope?.result?.snapshot;
+  if (!snapshot) throw new Error('HerdR snapshot is missing');
+  const changed = new Map(snapshot.agents.map((agent) => [agent.pane_id, agent.state_change_seq ?? 0]));
+
+  const tabs = snapshot.workspaces.flatMap((workspace, index) => {
+    const workspaceName = plainLabel(workspace, index + 1);
+    return snapshot.tabs
+      .filter(({ workspace_id }) => workspace_id === workspace.workspace_id)
+      .map((tab, position) => {
+        const panes = snapshot.panes.filter(({ tab_id }) => tab_id === tab.tab_id);
+        const agents = panes.filter(({ agent }) => agent);
+        const name = plainLabel(tab, position + 1);
+        const [lead = panes[0]] = agents;
+        return {
+          id: tab.tab_id,
+          // Herdr calls an unnamed tab by its number, which says nothing about it.
+          name: /^\d*$/.test(name) ? lead?.terminal_title_stripped || path.basename(lead?.cwd || '') || 'shell' : name,
+          workspace: workspaceName,
+          own: workspaceName === workspaceLabel,
+          agent: lead?.agent ?? null,
+          status: agents.length ? tab.agent_status : 'shell',
+          panes: panes.length,
+          changed: Math.max(0, ...agents.map(({ pane_id }) => changed.get(pane_id) ?? 0)),
+        };
+      });
+  });
+  const rank = ({ status }) => (ATTENTION.includes(status) ? ATTENTION.indexOf(status) : ATTENTION.length);
+  return tabs
+    .sort((a, b) => rank(a) - rank(b) || b.changed - a.changed)
+    .map(({ changed: _, ...tab }) => tab);
+}
+
+// Where a window has to go to open on this tab: the pane that has the focus in it, and how
+// many rows the Go to picker lists above that pane. The picker matches a pane id anywhere
+// in a row, so "w5:p1" also finds "w5:p12"; it lists rows in workspace, tab, pane order.
+export function locateTab(envelope, tabId) {
+  const snapshot = envelope?.result?.snapshot;
+  if (!snapshot) throw new Error('HerdR snapshot is missing');
+  const panes = snapshot.workspaces
+    .flatMap(({ workspace_id: id }) => snapshot.tabs.filter((tab) => tab.workspace_id === id))
+    .flatMap(({ tab_id: id }) => snapshot.panes.filter((pane) => pane.tab_id === id));
+  const target = snapshot.layouts?.find(({ tab_id }) => tab_id === tabId)?.focused_pane_id
+    ?? panes.find(({ tab_id }) => tab_id === tabId)?.pane_id;
+  if (!target) return null;
+  const matches = panes.filter(({ pane_id }) => pane_id.toLowerCase().includes(target.toLowerCase()));
+  return { paneId: target, above: matches.findIndex(({ pane_id }) => pane_id === target) };
+}
+
 // The panes /ping judges: every terminal in the session. A face is a whole Herdr
 // window, so an agent can be running in any tab or workspace someone opened from one —
 // not only in the Face N tabs the windows start on — and every one of them must hold the
@@ -179,14 +244,14 @@ export function sessionPaneIds(envelope) {
 // cannot widen the cube past what AgentCore will serve.
 export function countCubeFaces(envelope, workspaceLabel = DEFAULT_WORKSPACE) {
   const snapshot = envelope?.result?.snapshot;
-  const workspace = snapshot?.workspaces?.find((candidate) => plainLabel(candidate) === workspaceLabel);
+  const [workspace] = labelled(snapshot?.workspaces ?? [], workspaceLabel);
   if (!workspace) return 0;
   const tabs = snapshot.tabs.filter(({ workspace_id }) => workspace_id === workspace.workspace_id);
   // A face only counts if it is whole. selectCubeFaces() refuses a snapshot over a tab
   // that has lost its pane, and one broken face nobody is even looking at must not take
   // the visible cube down with it — the sweep repairs it on the next pass.
   const usable = (face) => {
-    const matches = tabs.filter((tab) => plainLabel(tab) === `Face ${face}`);
+    const matches = labelled(tabs, `Face ${face}`);
     if (matches.length !== 1) return false;
     const panes = snapshot.panes.filter(({ tab_id }) => tab_id === matches[0].tab_id);
     return panes.length === 1 && Boolean(panes[0].terminal_id);
@@ -200,7 +265,7 @@ export function selectCubeFaces(envelope, workspaceLabel = DEFAULT_WORKSPACE, fa
   const snapshot = envelope?.result?.snapshot;
   if (!snapshot) throw new Error('HerdR snapshot is missing');
 
-  const workspaces = snapshot.workspaces.filter((workspace) => plainLabel(workspace) === workspaceLabel);
+  const workspaces = labelled(snapshot.workspaces, workspaceLabel);
   if (workspaces.length !== 1) {
     throw new Error(`expected exactly one HerdR workspace named "${workspaceLabel}"; found ${workspaces.length}`);
   }
@@ -216,12 +281,12 @@ export function selectCubeFaces(envelope, workspaceLabel = DEFAULT_WORKSPACE, fa
 
   return Array.from({ length: count }, (_, face) => {
     const label = `Face ${face + 1}`;
-    const tabs = workspaceTabs.filter((tab) => plainLabel(tab) === label);
+    const tabs = labelled(workspaceTabs, label);
     if (tabs.length !== 1) throw new Error(`HerdR workspace "${workspaceLabel}" must contain exactly one tab named "${label}"`);
     const tab = tabs[0];
     const panes = snapshot.panes.filter(({ tab_id }) => tab_id === tab.tab_id);
     if (panes.length !== 1 || !panes[0].terminal_id) {
-      throw new Error(`tab "${plainLabel(tab)}" must contain exactly one terminal pane`);
+      throw new Error(`tab "${label}" must contain exactly one terminal pane`);
     }
     return { face, workspace, tab, pane: panes[0] };
   });

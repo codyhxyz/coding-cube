@@ -1,6 +1,6 @@
 // The cube at different angles, in different moments of the same session. Real page, real output.
 import { open, draw, done } from './cube.mjs';
-const UI = `.masthead,.dock,.controls{display:flex!important}.dock{display:block!important}.viewport{inset:56px 0 0!important}`;
+const UI = `.topbar{display:flex!important}.dock{display:block!important}.viewport{inset:56px 0 0!important}`;
 const S = [
   ['01-corner', { width: 1920, height: 1080 }, { rx: -24, ry: 34, z: 1.0, x: 0, y: 0 }, 22],
   ['02-tests-on-top', { width: 1920, height: 1080 }, { rx: -52, ry: -22, z: 1.0, x: 0, y: 0 }, 45],

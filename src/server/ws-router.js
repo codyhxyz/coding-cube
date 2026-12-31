@@ -61,7 +61,7 @@ export function mountTerminalSocket(httpServer, terminalGrid, webOrigin, token, 
     // time this runs; there is nothing to do but not die.
     ws.on('error', (error) => console.error(`terminal socket error: ${error.message}`));
 
-    const attach = (face, slot) => terminalGrid.attach(face, slot, ws).catch((error) => {
+    const attach = (face, slot, tab) => terminalGrid.attach(face, slot, ws, tab).catch((error) => {
       console.error('terminal attach failed:', error);
       if (ws.readyState === ws.OPEN) ws.send(`\r\n\x1b[31m${error.message}\x1b[0m\r\n`);
       ws.close(1011, 'terminal attach failed');
@@ -69,7 +69,7 @@ export function mountTerminalSocket(httpServer, terminalGrid, webOrigin, token, 
 
     const face = routeValue(req, requestUrl, 'face');
     if (requestUrl.pathname === '/ws/pty' || face !== null) {
-      attach(face, routeValue(req, requestUrl, 'slot'));
+      attach(face, routeValue(req, requestUrl, 'slot'), routeValue(req, requestUrl, 'tab'));
       return;
     }
     // Only X-Amzn-Bedrock-AgentCore-Runtime-Custom-* params are documented to
