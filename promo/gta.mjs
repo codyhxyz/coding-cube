@@ -12,7 +12,7 @@ const line = (n) => `\x1b[3${1 + n % 6}m${W[n % 8]}\x1b[0m ${W[(n * 3) % 8]} \x1
 const times = []; const every = (a, b, step) => { for (let f = a; f < b; f += step) times.push(f); };
 every(0, 502, fps / 8);
 CUTS.slice(0, -1).forEach((a, i) => { const beat = (CUTS[i + 1] - a) / 4; for (let k = 0; k < 4; k++) for (let j = 0; j < (k ? 4 : 7); j++) times.push(a + k * beat + j * 0.6); });
-every(913, 1080, fps / 16);
+every(913, 1120, fps / 16);
 const log = Array.from({ length: 6 }, (_, face) => { let n = 40 + face * 37; return [[0, Array.from({ length: 40 }, (_, i) => line(n - 40 + i) + '\r\n').join('')], ...times.map((f) => [f / fps * 1000, `\r\x1b[K${line(++n)}\r\n\x1b[36m${'|/-\\'[n % 4]}\x1b[0m working ${n}`])]; });
 
 const css = `html,body{background:transparent!important}.shader-field{display:none}
@@ -23,19 +23,28 @@ const ARROW = '<svg viewBox="0 0 24 34" width="100%"><path d="M2 2v25l6-5.500 4.
 const at = (S, f) => {
   const [from, to] = S.at, sec = (f - from) / fps, u = Math.min(1, (f - from) / (to - 1 - from));
   if (S.logo) { // edges first, then the text, then the faces close over the skyline
-    const text = ease((sec - 2.7) / 1.0), face = ease((sec - 4.9) / 1.3), cap = ease((sec - 5.7) / 0.75), k = out(sec / 9);
+    const text = ease((sec - 3.6) / 1.2), face = ease((sec - 5.15) / 1.2), cap = ease((sec - 6.6) / 0.75), k = out(sec / 9);
     return { cam: { rx: mix(-20, -22, k), ry: mix(8, 40, k), s: 470, x: 2, y: -100 }, rec: f / fps, cap: `<div class="c" style="opacity:${cap.toFixed(3)}">Coding Cube<small>codingcube.codyh.xyz</small></div>`, whole: true,
       extra: `document.getElementById('rig').style.setProperty('--face-opacity',${face.toFixed(3)});document.querySelectorAll('.panel>*').forEach(e=>e.style.opacity=${text.toFixed(3)});document.querySelectorAll('.panel').forEach(e=>e.style.borderColor='rgba(255,255,255,${(0.9 - 0.6 * face).toFixed(3)})')` };
   }
-  if (!S.c) { const { cam, focus, hand, rec } = use(S.id, sec); return { cam, rec, whole: true, cap: hand ? `<div class="p ${hand.down ? 'down' : ''}" style="left:${hand.x.toFixed(1)}px;top:${hand.y.toFixed(1)}px">${ARROW}</div>` : '', extra: `document.querySelectorAll('.panel').forEach(e=>e.classList.toggle('is-focused',e.dataset.face==='${focus}'))` }; }
+  if (!S.c) { const { cam, focus, hand, rec, extra = '' } = use(S.id, sec); return { cam, rec, whole: true, cap: hand ? `<div class="p ${hand.down ? 'down' : ''}" style="left:${hand.x.toFixed(1)}px;top:${hand.y.toFixed(1)}px">${ARROW}</div>` : '', extra: `document.querySelectorAll('.panel').forEach(e=>e.classList.toggle('is-focused',e.dataset.face==='${focus}'));${extra}` }; }
   const blast = from >= 502, T = TRACK[S.id][Math.round(u * (S.b - 1 - S.a))], turn = blast ? 0.6 * out(sec / 0.5) + 0.4 * u : u;
   return { rec: f / fps, cap: '', extra: '', cam: { rx: mix(S.r[0][0], S.r[1][0], turn), ry: mix(S.r[0][1], S.r[1][1], turn), s: S.s * T[2] * (blast ? 1 + 0.05 * (1 - out(sec / 0.4)) : 1), x: T[0] - 960, y: T[1] - 540 + (S.rise || 0) * (1 - ease(Math.min(1, u * 1.15))) } };
 };
 const SHUTTER = 0.5, exposures = (S, f) => { const a = at(S, f).cam, b = at(S, f + SHUTTER).cam, px = Math.max(Math.abs(a.ry - b.ry), Math.abs(a.rx - b.rx)) * Math.PI / 360 * a.s + Math.abs(a.s - b.s) / 2; return px < 9 ? 1 : Math.min(20, Math.ceil(px / 2.5)); };
 
 const args = process.argv.slice(2), wanted = (S, f) => !args.length || args.includes(S.id) || args.includes(String(f)), jobs = [];
-for (const S of shots) { const F = []; for (let f = S.at[0]; f < S.at[1]; f++) if (wanted(S, f)) F.push(f); while (F.length) jobs.push([S, F.splice(0, 60)]); }
+for (const S of shots.filter((s) => !s.empty)) { const F = []; for (let f = S.at[0]; f < S.at[1]; f++) if (wanted(S, f)) F.push(f); while (F.length) jobs.push([S, F.splice(0, 60)]); }
 fs.mkdirSync(`${DIR}/cube`, { recursive: true });
+if (!args.length || args.includes('windows')) { // the terminals on the buildings: faces of the real page, one by one. n_k.png is window n at moment k
+  fs.mkdirSync(`${DIR}/windows`, { recursive: true });
+  await Promise.all([[log, 420, [2, 2.4, 2.8, 3.2], [0, 1, 2, 3, 4, 5]], [undefined, 580, [18.4, 19.2, 24.2, 25.2], [2, 0, 3, 4]], [undefined, 580, [38.2, 39.0, 41.0, 42.8], [1, 4]]].map(async ([rec, cube, at, faces], g) => {
+    const { b, p, feed } = await open({ width: 600, height: 600, scale: 1, cube, css: css + '.panel header~*{}', ...(rec ? { rec } : {}) });
+    for (const [k, t] of at.entries()) { await feed(t); for (const i of faces) { await draw(p, { rx: 0, ry: 0, z: 1, x: 0, y: 0 }, '', `document.querySelectorAll('.panel').forEach(e=>{e.style.transform='translateZ(0)';e.style.display=e.dataset.face==='${i}'?'':'none'})`); await p.waitForTimeout(60);
+      const o = 300 - cube / 2; await p.screenshot({ path: `${DIR}/windows/${g}${i}_${k}.png`, clip: { x: o, y: o, width: cube, height: cube } }); } }
+    await b.close();
+  }));
+}
 const doomed = new Set(jobs.flatMap(([, F]) => F)), t0 = Date.now(); for (const n of fs.readdirSync(`${DIR}/cube`)) if (doomed.has(parseInt(n))) fs.rmSync(`${DIR}/cube/${n}`);
 await Promise.all(Array.from({ length: 4 }, async () => { for (let job; (job = jobs.shift());) {
   const [S, F] = job, real = !S.c && !S.logo, cube = real ? 580 : 420;
@@ -47,4 +56,5 @@ await Promise.all(Array.from({ length: 4 }, async () => { for (let job; (job = j
   }
   await b.close();
 } }));
+fs.writeFileSync(`${DIR}/turn.json`, JSON.stringify(Object.fromEntries(shots.filter((S) => !S.c).map((S) => [S.id, Array.from({ length: S.at[1] - S.at[0] }, (_, i) => { const { rx, ry } = at(S, S.at[0] + i).cam; return [rx, ry]; })])))); // gta.py turns the city with the hand
 console.log(doomed.size, 'frames', ((Date.now() - t0) / 1000).toFixed(1) + 's'); done();

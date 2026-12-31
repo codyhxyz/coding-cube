@@ -1,8 +1,8 @@
 {
-  "fps": 29.97002997, "frames": 1246,
-  "note": "at = film frames, cut on the music's beat. a, b = the trailer frames behind them. Shots with c put the cube in the city: c = its centre and s = its edge, in 1920x1080 pixels at the middle of the shot, r = [rx, ry] at the start and end, sky = [lo, hi] luma of the sky, which puts the cube behind everything darker, solid = outlines that are never sky, shadow = [x, y, w, h, strength]. Shots without c are someone using it, in gta-use.mjs; blur = how far the city behind is out of focus.",
+  "fps": 29.97002997, "frames": 1282,
+  "note": "at = film frames, cut on the music's beat. a, b = the trailer frames behind them. Shots with c put the cube in the city: c = its centre and s = its edge, in 1920x1080 pixels at the middle of the shot, r = [rx, ry] at the start and end, sky = [lo, hi] luma of the sky, which puts the cube behind everything darker, solid = outlines that are never sky, shadow = [x, y, w, h, strength]. Shots without c are someone using it, in gta-use.mjs; blur = how far the city behind is out of focus. empty = no cube yet.",
   "shots": [
-    { "id": "train",     "at": [12, 143],  "a": 12,   "b": 143,  "c": [1130, 290], "s": 410, "r": [[16, 20], [14, 44]], "rise": 150, "sky": [0.50, 0.62], "haze": 0.20 },
+    { "id": "train",     "at": [12, 143],  "a": 12,   "b": 143,  "c": [1130, 290], "s": 410, "r": [[16, 20], [14, 44]], "empty": true },
     { "id": "coaster",   "at": [143, 254], "a": 143,  "b": 254,  "blur": 7 },
     { "id": "brownstone","at": [254, 370], "a": 254,  "b": 370,  "blur": 6 },
     { "id": "terminal",  "at": [370, 502], "a": 370,  "b": 502,  "blur": 4 },
@@ -20,6 +20,6 @@
     { "id": "square",    "at": [832, 862], "a": 828,  "b": 860,  "blur": 5 },
     { "id": "crowd",     "at": [862, 891], "a": 862,  "b": 889,  "blur": 5 },
     { "id": "grate",     "at": [891, 913], "a": 889,  "b": 914,  "blur": 3 },
-    { "id": "logo",      "at": [913, 1246], "a": 1351, "b": 1405, "logo": true }
+    { "id": "logo",      "at": [913, 1282], "a": 1351, "b": 1405, "c": [962, 440], "logo": true }
   ]
 }

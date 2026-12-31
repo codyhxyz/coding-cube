@@ -83,23 +83,81 @@ def cube(f):
         im[..., :3] *= im[..., 3:]; im = cv2.resize(im, (im.shape[1] // 2, im.shape[0] // 2), interpolation=cv2.INTER_AREA); full[y0:y0 + im.shape[0], x0:x0 + im.shape[1]] += im / len(exposures)
     return full[..., :3], full[..., 3]
 
-TR = None
+def mips(path):
+    x = cv2.imread(path).astype(np.float32) / 255; x *= 1 - .55 * np.clip((x[..., 1:2] - np.maximum(x[..., :1], x[..., 2:])) * 4, 0, 1); x = np.clip(x * 1.5 + .035, 0, 1)  # added lines are a wall of green from a distance
+    return [cv2.copyMakeBorder(cv2.resize(x, (n, n), interpolation=cv2.INTER_AREA) * g, 1, 1, 1, 1, cv2.BORDER_CONSTANT) for n, g in ((384, 1), (160, 1.25), (64, 1.9), (24, 2.6))]
+def hang(img, tex, quad, alpha=1.0, gain=1.0, add=False):
+    """Put a terminal on a wall: four corners, clockwise from top left."""
+    q = np.asarray(quad, np.float32); x0, y0 = np.floor(q.min(0) - 2).astype(int); x1, y1 = np.ceil(q.max(0) + 2).astype(int); x0, y0 = max(x0, 0), max(y0, 0); x1, y1 = min(x1, 1920), min(y1, 1080)
+    if x1 - x0 < 2 or y1 - y0 < 2 or alpha <= 0: return
+    size = np.linalg.norm(q[1] - q[0]) + np.linalg.norm(q[3] - q[0]); t = next((m for m in reversed(tex) if (m.shape[0] - 2) * 2 >= size), tex[0]); n = t.shape[0]
+    M = cv2.getPerspectiveTransform(np.float32([[.5, .5], [n - 1.5, .5], [n - 1.5, n - 1.5], [.5, n - 1.5]]), q - np.float32([x0, y0]))
+    a = np.zeros((n, n), np.float32); a[1:-1, 1:-1] = alpha; a = cv2.warpPerspective(a, M, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)[..., None]; c = cv2.warpPerspective(t, M, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)
+    if add: img[y0:y1, x0:x1] += np.dstack([c * alpha * gain, a])  # one exposure of several, on a layer of its own
+    else: img[y0:y1, x0:x1] = img[y0:y1, x0:x1] * (1 - a) + c * alpha * gain
+def walls(id):
+    """Every window in a shot, as four corners, in a fixed shuffled order."""
+    out = []
+    for *q, nx, ny in WALLS[id]:
+        q = np.float32(q).reshape(4, 2); M = cv2.getPerspectiveTransform(np.float32([[0, 0], [nx, 0], [nx, ny], [0, ny]]), q); g = .07 if nx * ny > 1 else 0
+        out += [cv2.perspectiveTransform(np.float32([[[i + g, j + g], [i + 1 - g, j + g], [i + 1 - g, j + 1 - g], [i + g, j + 1 - g]]]), M)[0] for j in range(ny) for i in range(nx)]
+    return [out[i] for i in np.random.default_rng(len(out)).permutation(len(out))]
+WALLS = json.load(open(HERE + "/gta-windows.json")); PULSE = .2491
+def windows(img, s, f, t, pos, to, size):
+    """The city's windows are terminals. In the first shot they come on; after that they leave for the cube, on the pulse. Returns how many are still up, 0 to 1."""
+    global TEX
+    if TEX is None: names = sorted({os.path.basename(p)[:-6] for p in glob.glob(D + "/windows/*.png")}); TEX = [[mips(f"{D}/windows/{n}_{k}.png") for k in range(4)] for n in names]
+    all = walls(s["id"]); n = len(all); x, y, k = pos; c = np.float32(s["c"]); left = 0; sky = None
+    for i, q in enumerate(all):
+        r = np.random.default_rng(i * 7 + n); jit = r.random(3); tex = TEX[r.integers(len(TEX))][(f // 5 + i) % 4]; q = (q - c) * k + np.float32([x, y])
+        if s.get("empty"):
+            on = .45 + 3.0 * (i / n) ** .5; age = t - on
+            if age < 0: continue
+            pop = 1 - np.exp(-age / .05); mid = q.mean(0); hang(img, tex, mid + (q - mid) * (.7 + .3 * pop), min(1, pop * 1.3), 1 + 1.6 * np.exp(-age / .12)); continue
+        if s.get("logo"): go, dur = 1.1 + 3.1 * (i / n) ** .7, .95
+        else: go, dur = PULSE * (i * 4 // n) + jit[0] * .1 - (.25 if s["id"] in ("statue", "dome") else 0), .5
+        stay = not s.get("logo") and s["id"] not in ("statue", "dome") and i % 3 == 0
+        if t < go or stay: hang(img, tex, q); left += 1; continue
+        if t - go > dur + .02: continue
+        fly = np.zeros((1080, 1920, 4), np.float32) if sky is None else sky; sky = fly
+        for e in np.arange(8) * .001:  # one flight, a quarter of a frame of shutter
+            u = (t - go - e) / dur
+            if not 0 <= u < 1: continue
+            w = u * u * (3 - 2 * u) if s.get("logo") else u ** 1.6; mid = q.mean(0); end = np.float32(to) + (jit[1:] - .5) * size * .5; bend = (mid + end) / 2 + np.float32([(jit[1] - .5) * 260, -170 - 160 * jit[2]])
+            p = (1 - w) ** 2 * mid + 2 * w * (1 - w) * bend + w * w * end; own = max(8, float(np.ptp(q, 0).max())); big = (own + (max(own, size * .16) - own) * min(1, w * 2.5)) * (1 - .65 * w ** 3)
+            flat = np.float32([[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]]) * big; spin = (jit[1] - .5) * 2.4 * w * (1 - w); R = np.float32([[np.cos(spin), np.sin(spin)], [-np.sin(spin), np.cos(spin)]])
+            m = min(1, w * 3); hang(fly, tex, p + (q - mid) * (1 - m) + (flat @ R) * m, 1 / 8, 1.25, True)
+    if sky is not None: a = np.clip(sky[..., 3:], 0, 1); img[:] = img * (1 - a) + sky[..., :3] * a / np.maximum(sky[..., 3:], 1e-4)
+    return left / n
+TEX = None
+
+TR = TURN = None
 def frame(f):
-    global TR
-    if TR is None: TR = json.load(open(D + "/track.json"))
+    global TR, TURN
+    if TR is None: TR = json.load(open(D + "/track.json")); TURN = json.load(open(D + "/turn.json"))
     s = next((s for s in SHOTS if s["at"][0] <= f < s["at"][1]), None)
     if s is None: return np.zeros((1080, 1920, 3), np.uint8)
-    f0, f1 = s["at"]; u = (f - f0) / (f1 - 1 - f0); t = (f - f0) / FPS; bg = plate(s, u); c, a = cube(f)
+    f0, f1 = s["at"]; u = (f - f0) / (f1 - 1 - f0); t = (f - f0) / FPS; bg = plate(s, u)
+    if s.get("empty"):
+        x, y, k, g = TR[s["id"]][round(u * (s["b"] - 1 - s["a"]))]; lit = bg / max(g, .05); windows(lit, s, f, t, (x, y, k), None, 0); lit = np.clip(lit, 0, 1) * g
+        return finish(1 - (1 - lit) * (1 - np.clip(fat(np.maximum(0, lit - bg - .1), 9) * .8, 0, 1)), f)
+    c, a = cube(f)
     if s.get("logo"):
         # As the trailer does it: on the last swell, 4 s in, the city goes dark everywhere but inside the mark.
         pts = cv2.findNonZero((a[:835] > .08).astype(np.uint8)); hull = np.zeros((1080, 1920), np.float32)
         if pts is not None: cv2.fillConvexPoly(hull, cv2.convexHull(pts), 1.0, cv2.LINE_AA)
-        dark = 1 - step(t, 4.0, 4.8); show = step(t, 1.2, 2.2)
-        bg = bg * (dark + (1 - dark) * hull)[..., None] * (1 - .5 * step(t, 2.4, 4.0) * hull)[..., None]
-        return finish(bg * (1 - (a * show)[..., None]) + c * show, f, step(t, 11.0, 9.9))
+        show = step(t, 1.4, 3.0); p = (1 - (1 - min(1, u * 2)) ** 2) * (s["b"] - 1 - s["a"]); i = int(p); T = np.array(TR["logo"]); x, y, k, _ = T[i] + (T[min(i + 1, len(T) - 1)] - T[i]) * (p - i)
+        dark = (1 - .72 * step(t, .2, 3.6)) * (1 - step(t, 4.9, 5.5)); inside = (hull * show)[..., None]  # night falls as the windows leave; the last of the day is in the cube
+        bg = bg * (dark * (1 - inside) + inside) * (1 - .5 * step(t, 3.4, 4.8) * inside); out = bg * (1 - (a * show)[..., None]) + c * show
+        lit = out.copy(); windows(lit, s, f, t, (x, y, k), (962, 440), 470); lit = 1 - (1 - np.clip(lit, 0, 1)) * (1 - np.clip(fat(np.maximum(0, lit - out - .05), 10) * 1.1, 0, 1))
+        return finish(lit, f, step(t, 12.2, 11.1))
     if "c" not in s:  # someone using it: in front, with the city out of focus
         if f0 < 502: v = step(t, 0, .3) * (1 if f1 == 502 else step(t, (f1 - f0) / FPS, (f1 - f0) / FPS - .3)); a, c = a * v, c * v
-        bg = lens(bg, s["blur"]) * .8; edge = np.clip(fat(1 - a, 9) * 1.6, 0, 1)[..., None] * a[..., None]
+        bg = lens(bg, s["blur"]) * .8; P = np.array(TURN[s["id"]]); d = (P - (P.max(0) + P.min(0)) / 2) * np.minimum(1.25, np.array([62, 120]) / np.maximum(1, np.ptp(P, 0) / 2)); d[:, 0] *= -1  # the city turns with the hand
+        if s["id"] == "coaster": d *= 0
+        (dy, dx), v = d[f - f0], np.abs(d[f - f0] - d[max(0, f - f0 - 1)]) * .5; bg = cv2.warpAffine(bg, np.float32([[1.14, 0, dx - 134.4], [0, 1.14, dy - 75.6]]), (1920, 1080)); bg = cv2.blur(bg, (int(v[1]) + 1, int(v[0]) + 1))
+        if s["id"] == "grate": halo = (fat(a, 120) * step(t, .24, .36))[..., None]; bg = bg * (1 + halo * np.float32([.5, 1.8, .5])) + halo * np.float32([.05, .13, .03])  # all green
+        edge = np.clip(fat(1 - a, 9) * 1.6, 0, 1)[..., None] * a[..., None]
         return finish(bg * (1 - a[..., None]) + c * .97 + fat(bg, 90) * a[..., None] * .03 + edge * fat(bg, 24) * .12, f)
     x, y, k, g = TR[s["id"]][round(u * (s["b"] - 1 - s["a"]))]
     bright = 1 + max((.45 if b in CUTS else .2) * np.exp(-(f - b) / 3) for b in BEATS + [-99] if b <= f)  # the text flares on the beat
@@ -114,15 +172,16 @@ def frame(f):
         sx, sy, w, h, o = s["shadow"]; sh = np.zeros((1080, 1920), np.float32); dx, dy = x - s["c"][0], y - s["c"][1]
         cv2.ellipse(sh, (int(sx + dx), int(sy + dy)), (int(w * k / 2), int(h * k / 2)), 0, 0, 360, 1.0, -1); bg = bg * (1 - o * fat(sh, 34))[..., None]
     out = bg * (1 - a[..., None]) + c
-    glow = fat(np.maximum(0, c - .45), 7); return finish(1 - (1 - np.clip(out, 0, 1)) * (1 - np.clip(glow * .5, 0, 1)), f)
+    windows(out, s, f, t, (x, y, k), (x, min(y, 420)), s["s"])
+    glow = fat(np.maximum(0, out - bg * (1 - a[..., None]) - .45), 7); return finish(1 - (1 - np.clip(out, 0, 1)) * (1 - np.clip(glow * .5, 0, 1)), f)
 def finish(x, f, fade=1.0):
     n = np.random.default_rng(f).standard_normal((540, 960), np.float32); n = cv2.resize(n, (1920, 1080)) * .007
     x = np.clip(x, 0, 1); return (np.clip((x + n[..., None] * (x > .004)) * fade, 0, 1) * 255 + .5).astype(np.uint8)
 def raw(f): return frame(f).tobytes()
 
 # The music plays straight to 30.5 s, then joins Niko's last line, then the last swell.
-MIX = ("[1:a]asplit=3[p][q][r];[p]atrim=0:31.05,afade=t=out:st=30.55:d=0.5[a];[q]atrim=40.40:44.10,asetpts=PTS-STARTPTS,afade=t=in:d=0.3,afade=t=out:st=3.45:d=0.25,adelay=30520:all=1[b];"
-       "[r]atrim=46.30:55.60,asetpts=PTS-STARTPTS,afade=t=in:d=0.25,afade=t=out:st=6.2:d=1.3,adelay=33970:all=1[c];[a][b][c]amix=inputs=3:normalize=0:duration=longest[m]")
+MIX = ("[1:a]asplit=3[p][q][r];[p]atrim=0:31.05,afade=t=out:st=30.55:d=0.5[a];[q]atrim=39.25:44.10,asetpts=PTS-STARTPTS,afade=t=in:d=0.3,afade=t=out:st=4.6:d=0.25,adelay=30520:all=1[b];"
+       "[r]atrim=46.30:55.60,asetpts=PTS-STARTPTS,afade=t=in:d=0.25,afade=t=out:st=6.2:d=1.3,adelay=35170:all=1[c];[a][b][c]amix=inputs=3:normalize=0:duration=longest[m]")
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     with Pool(6) as pool:

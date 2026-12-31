@@ -14,7 +14,7 @@ const server = http.createServer((q, r) => {
   r.setHeader('content-type', TYPES[path.extname(f)] || 'application/octet-stream'); r.end(fs.readFileSync(f));
 }).listen(0, '127.0.0.1'); await new Promise((ok) => server.on('listening', ok));
 const url = `http://127.0.0.1:${server.address().port}/`;
-export const CSS = `.topbar,.dock,.intro,.key-row,.swipe-ready{display:none!important}
+export const CSS = `.masthead,.dock,.controls,.key-row,.swipe-ready{display:none!important}
 .viewport{inset:0!important} *{transition:none!important} .xterm-scrollable-element>.scrollbar{opacity:0!important}
 #cap{position:fixed;z-index:9;inset:0;pointer-events:none;color:#eef3f9;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}`;
 export async function open({ width, height, scale, cube = 580, css = '', rec = session }) {
@@ -73,6 +73,30 @@ export async function film({ name, seconds, fps = 60, width, height, scale, cube
   console.log(name, total, 'frames', ((Date.now() - t0) / 1000).toFixed(1) + 's');
 }
 export const done = () => server.close();
+
+// Six windows in a pile that lay themselves flat and fold into the cube. flips: [[when, which face comes to the front], ...]; lay and fold: [start, seconds].
+const h = 290;
+const spot = [[-250, 70], [-150, -90], [180, 100], [90, -120], [260, -30], [-60, 40]];
+const net = [[0, 0], [4 * h, 0], [2 * h, 0], [-2 * h, 0], [0, -2 * h], [0, 2 * h]];
+/** Each side hangs on an edge of the front one, and the back hangs on the right one, like a paper cube. */
+const hinge = (f, e) => [
+  `translateZ(${h}px)`,
+  `translate3d(${h}px,0,${h}px) rotateY(${90 * e}deg) translateX(${2 * h}px) rotateY(${90 * e}deg) translateX(${h}px)`,
+  `translate3d(${h}px,0,${h}px) rotateY(${90 * e}deg) translateX(${h}px)`,
+  `translate3d(${-h}px,0,${h}px) rotateY(${-90 * e}deg) translateX(${-h}px)`,
+  `translate3d(0,${-h}px,${h}px) rotateX(${90 * e}deg) translateY(${-h}px)`,
+  `translate3d(0,${h}px,${h}px) rotateX(${-90 * e}deg) translateY(${h}px)`,
+][f];
+export const pile = (t, { flips, lay: [LAY, laying], fold: [FOLD, folding], spread }) => {
+  const lay = ease((t - LAY) / laying), e = ease((t - FOLD) / folding), order = [4, 5, 2, 1, 3, 0];
+  for (const [a, f] of flips) if (t >= a) { order.splice(order.indexOf(f), 1); order.push(f); }
+  const last = flips.filter(([a]) => t >= a).at(-1), pop = 1 + 0.035 * (1 - out((t - last[0]) / 0.3)), front = order.at(-1);
+  const list = [0, 1, 2, 3, 4, 5].map((f) => {
+    const k = spread, z = h + order.indexOf(f) * 14 - 40;
+    return [e > 0 ? hinge(f, e) : `translate3d(${mix(spot[f][0] * k, net[f][0], lay)}px,${mix(spot[f][1], net[f][1], lay)}px,${mix(z, h, lay)}px) scale(${mix(f === front ? pop : 1, 1, lay)})`, mix(f === front ? 1 : 0.7, 1, lay)];
+  });
+  return `window.__P||=[...document.querySelectorAll('.panel')];${JSON.stringify(list)}.forEach(([v,b],f)=>{const p=window.__P.find(q=>q.dataset.face==f);p.style.transform=v;p.style.filter=b<1?'brightness('+b.toFixed(3)+')':'';p.style.boxShadow='0 30px 80px rgba(0,0,0,${(0.7 * (1 - lay)).toFixed(3)})'})`;
+};
 
 /** Captions: [[from, to, html, class?], ...]. Each arrives quickly, holds, and leaves. */
 export const captions = (list) => (t) => list.filter(([a, b]) => t >= a && t < b).map(([a, b, h, c = '']) => {

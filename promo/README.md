@@ -6,7 +6,7 @@ Three films and eight stills. The page being filmed is the real site build. In t
 |---|---|---|
 | `which-window` | 17.5 s | Six windows in a pile lay themselves flat, then fold into a cube. The tests are on top. |
 | `one-agent` | 21 s | One terminal, then the cube it belongs to, then where each job lives. |
-| `things-will-be-different` | 41.6 s | Give Claude a job, look in on the others, watch the tests go green. In Liberty City, to GTA IV's first trailer. **Draft, not licensed: see below.** |
+| `things-will-be-different` | 42.8 s | A city where every window is a terminal, and one cube that takes them all in. Give Claude a job, look in on the others, watch the tests go green. In Liberty City, to GTA IV's first trailer. **Draft, not licensed: see below.** |
 
 The first two come in `wide` (1920x1080) and `tall` (1080x1350), at 60 fps with music. Their music is synthesized by `music.py`, so there is nothing to license.
 
@@ -32,15 +32,19 @@ node gta.mjs            # film the cube on a transparent page; name shots or fra
 uv run gta.py film      # put the city behind it, cut the music, encode
 ```
 
+The story: terminals light up across the city until it is all windows. Six of them fold into a cube, and someone works. Each time we see the city, more windows leave it for the cube. At the end they all go, the city turns dark, and the last of the daylight is inside the cube.
+
+Under that, one agent is stuck. The tests are always on top, and each look at them is quicker than the last. Three keep failing until that agent finishes.
+
 `gta.json` has one line per shot: when it cuts and what is behind it. There are two kinds:
 
-- **The cube in the city,** behind the buildings, running a busy log. Six shots.
-- **Someone using it,** in front, with the city out of focus. Twelve shots, in `gta-use.mjs`: what the hand does, and which part of `session.json` is on screen. They run in order through one session, from the first prompt to 27 passing tests.
+- **The cube in the city,** behind the buildings, running a busy log. The first city shot has no cube yet. `gta-windows.json` says where each building's walls are, so terminals can hang on them and leave on the pulse.
+- **Someone using it,** in front, with the city out of focus. Twelve shots, in `gta-use.mjs`: what the hand does, and which part of `session.json` is on screen. They run in order through one session, from the first prompt to 27 passing tests. The city behind turns with the hand.
 
-Cuts are on the music's beat and turns land on its pulse, four a second. The trailer's own cuts wander up to 0.13 s from the beat, so copying them made turns look late. The music plays straight to 30.5 s, then joins "Perhaps here, things will be different" and the last swell.
+Cuts are on the music's beat and turns land on its pulse, four a second. The trailer's own cuts wander up to 0.13 s from the beat, so copying them made turns look late. The music plays straight to 30.5 s, then holds under the skyline and joins "Perhaps here, things will be different" and the last swell.
 
 ## What is staged
 
-- The pile of windows and the fold are drawn for the film. The app starts as a cube.
+- The pile of windows, the fold, and every window in the city are drawn for the film. The app starts as a cube with six terminals.
 - The camera and the pointer move on a script, and the recording plays faster than real time. Turning and focusing use the app's own speeds.
-- Everything on the faces is real output, except the log on the cube in the city, which is generated. `record.mjs` makes a new recording and spends tokens.
+- Everything on the faces is real output, except the log on the cube in the city and on some of the city's windows, which is generated. `record.mjs` makes a new recording and spends tokens.
