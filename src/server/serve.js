@@ -69,7 +69,9 @@ runtime.start().then(({ host, port }) => {
   // stays on loopback and lets Tailscale Serve authenticate every request.
   if (tailnet) upgradeToTls(port);
 
-  if (process.env.CODING_CUBE_OPEN === '0') return;
+  // Only for a person who started this in a terminal, which `curl … | sh` still is. Agents and
+  // scripts start it to test it, and every one of them used to leave a tab behind.
+  if (process.env.CODING_CUBE_OPEN === '0' || !process.stdout.isTTY) return;
   const webUrl = pairingUrl(options.webOrigin, `http://127.0.0.1:${port}`, options.token);
   if (process.platform === 'darwin') execFile('open', [webUrl]);
   else console.log(`open ${webUrl}`);
