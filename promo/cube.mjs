@@ -14,7 +14,7 @@ const server = http.createServer((q, r) => {
   r.setHeader('content-type', TYPES[path.extname(f)] || 'application/octet-stream'); r.end(fs.readFileSync(f));
 }).listen(0, '127.0.0.1'); await new Promise((ok) => server.on('listening', ok));
 const url = `http://127.0.0.1:${server.address().port}/`;
-export const CSS = `.masthead,.dock,.controls,.status-banner,.wake,.key-row,.swipe-ready{display:none!important}
+export const CSS = `.topbar,.dock,.intro,.key-row,.swipe-ready{display:none!important}
 .viewport{inset:0!important} *{transition:none!important} .xterm-scrollable-element>.scrollbar{opacity:0!important}
 #cap{position:fixed;z-index:9;inset:0;pointer-events:none;color:#eef3f9;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}`;
 export async function open({ width, height, scale, cube = 580, css = '', rec = session }) {

@@ -1,7 +1,7 @@
 {
-  "name": "Coding Cube — Six shells, one workspace",
+  "name": "Coding Cube",
   "short_name": "Coding Cube",
-  "description": "Six real shells on a rotatable cube, paired with a computer you own.",
+  "description": "Terminals on the faces of a cube you can turn, attached to a computer you own.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "any",
