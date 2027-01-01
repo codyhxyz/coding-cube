@@ -2,6 +2,8 @@
 // face you cannot see is heavy on the far side of the edge it lies beyond. Hairline draws the
 // other edges too, as thin as the screen can, and lays each name along one.
 
+import { FACETS } from './facets.js';
+
 const GAP = 4;
 const HEAVY = 6;
 const HOVER = 2.5;
@@ -64,7 +66,7 @@ export function createLines(canvas) {
     for (const face of [...faces].sort((a, b) => b.seen - a.seen)) {
       const name = names.find((each) => Number(each.dataset.face) === face.face);
       const wants = waiting.has(face.face);
-      const edge = face.seen ? lineFor(face, edges) : wants && beyond(face).find((each) => !taken.has(each));
+      const edge = face.seen ? lineFor(face, edges, faces, waiting) : wants && beyond(face).find((each) => !taken.has(each));
       const middle = face.outline.reduce(([x, y], [u, v]) => [x + u / face.outline.length, y + v / face.outline.length], [0, 0]);
       const inner = edge && !face.seen ? edge.faces.find((each) => each.seen) : null;
       let placed = false;
@@ -128,12 +130,17 @@ export function createLines(canvas) {
   }
 }
 
-// Where a name sits: on the outline if it can, and under the face before over it.
-function lineFor(face, edges) {
+// Where a name sits: on the outline if it can, and under the face before over it. A cap's
+// name keeps off the edge its words begin at, and off a line that calls for another face.
+function lineFor(face, edges, faces, waiting) {
+  const fore = faces.find((each) => each.face === 0).normal;
+  const down = Math.sin((FACETS.find((each) => each.face === face.face).angle * Math.PI) / 180);
+  const begins = (edge) => edge.faces.find((each) => each !== face).normal.reduce((sum, value, i) => sum + value * fore[i], 0) * down < -0.5;
+  const calls = (edge) => edge.faces.some((each) => each !== face && !each.seen && waiting.has(each.face));
   const mine = edges.filter((edge) => edge.faces.includes(face));
   const length = (edge) => Math.hypot(edge.a[0] - edge.b[0], edge.a[1] - edge.b[1]);
   const rank = (edge) => (edge.faces.every((each) => each.seen) ? 10 : 0)
-    + (face.cap ? -length(edge) / 1e4 : { bottom: 0, top: 1, side: 2 }[edge.where]);
+    + (face.cap ? begins(edge) + 2 * calls(edge) - length(edge) / 1e4 : { bottom: 0, top: 1, side: 2 }[edge.where]);
   return mine.sort((a, b) => rank(a) - rank(b))[0];
 }
 

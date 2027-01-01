@@ -731,6 +731,11 @@ try {
   assert.equal((await fetch(`${httpBase}/paper.webp`)).headers.get('content-type'), 'image/webp', 'the lantern is made of paper');
   checkSolid(Number(styles.match(/perspective: calc\(var\(--cube\) \* ([\d.]+)\)/)[1]));
 
+  // The faces are clear, and clearing what xterm paints behind dim text reaches into these.
+  const webglSource = await (await fetch(`${httpBase}/vendor/addon-webgl.mjs`)).text();
+  for (const name of ['_rectangleRenderer.value', '_updateRectangle(', 'this._renderer=', 'this._gl=', '.blendFunc(']) {
+    assert.ok(webglSource.includes(name), `xterm's renderer should still have ${name}`);
+  }
   for (const asset of ['xterm.mjs', 'addon-attach.mjs', 'addon-webgl.mjs']) {
     const response = await fetch(`${httpBase}/vendor/${asset}`);
     assert.equal(response.status, 200, `${asset} should be served locally`);

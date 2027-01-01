@@ -39,6 +39,7 @@ uniform vec3 up;
 uniform float ground;        // how far the floor is below the middle of the cube
 uniform vec3 lamp, lampX, lampY;
 uniform float power, sky, albedo;
+uniform float girth;         // nothing of the cube or the lamp is further from its line than this
 uniform vec3 corner[FACES * CORNERS];
 uniform int corners[FACES];
 uniform float calling[FACES];
@@ -78,7 +79,9 @@ void main() {
     vec3 straight = lamp - p;
     float reach = dot(straight, straight), lit = 0.;
     vec2 shake = vec2(hash(gl_FragCoord.xy), hash(gl_FragCoord.yx + 37.));
-    for (int i = 0; i < 36; i++) {
+    // Most of the floor is nowhere near the shadow, and need not ask thirty-six times.
+    if (length(p + straight * clamp(-dot(p, straight) / reach, 0., 1.)) > girth) lit = 36.;
+    else for (int i = 0; i < 36; i++) {
       vec2 q = (vec2(float(i % 6), float(i / 6)) + shake) / 6. - .5;
       lit += clear(p, straight + lampX * q.x + lampY * q.y);
     }
@@ -239,7 +242,7 @@ function start(canvas, gl) {
    * @param {{x: number, y: number}} centre the middle of the cube, in the window
    */
   function draw(look, shape, centre, { waiting, reading, places }) {
-    const dpr = look === 'clear' ? Math.min(devicePixelRatio || 1, 2) : 1; // a room is all soft edges
+    const dpr = look === 'clear' ? Math.min(devicePixelRatio || 1, 2) : 0.5; // a room is all soft edges
     const [width, height] = [Math.round(innerWidth * dpr), Math.round(innerHeight * dpr)];
     if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
     gl.viewport(0, 0, width, height);
@@ -265,6 +268,7 @@ function start(canvas, gl) {
       use.set('up', '3f', ...light.up);
       // The cube stands on whichever corner is lowest, so its shadow always meets it.
       use.set('ground', '1f', Math.max(...corners.flat().map((point) => -dot(point, light.up))));
+      use.set('girth', '1f', Math.max(...corners.flat().map((point) => Math.hypot(...point))) + LAMP.size * Math.SQRT1_2);
       use.set('lamp', '3f', ...light.lamp);
       use.set('lampX', '3f', ...light.x);
       use.set('lampY', '3f', ...light.y);

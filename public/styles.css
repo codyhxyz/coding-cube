@@ -321,6 +321,7 @@ a { color: inherit; text-underline-offset: 3px; }
    inside it, all the terminals included; only .rig reads them. */
 @property --rx { syntax: "<angle>"; inherits: false; initial-value: -22deg; }
 @property --ry { syntax: "<angle>"; inherits: false; initial-value: 34deg; }
+@property --shade { syntax: "<color>"; inherits: false; initial-value: #333; }
 
 /* A prism, not a cube: --sides side panels around the vertical axis plus two caps.
    Four sides is the square prism the product shipped with, and every number below is

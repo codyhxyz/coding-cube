@@ -14,6 +14,28 @@ const BUSY = 'esc to interrupt';
 // They also redraw, and for a moment neither is on the screen.
 const SETTLED_MS = 1200;
 
+const INVERSE = 0x4000000;
+const BACKGROUND = 0x3000000;
+const cleared = new WeakSet();
+
+// xterm keeps dim and italic in the same word as the background, takes the word for a colour,
+// and paints the clear ground behind them as solid black. Only a real colour gets a rectangle.
+// It also blends as if the ground were solid, which halves dim text twice and thins every letter.
+function clearGround(webgl) {
+  const gl = webgl._renderer._gl;
+  const separately = () => gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.blendFunc = separately;
+  separately();
+  const rectangles = Object.getPrototypeOf(webgl._renderer._rectangleRenderer.value);
+  if (cleared.has(rectangles)) return;
+  cleared.add(rectangles);
+  const update = rectangles._updateRectangle;
+  rectangles._updateRectangle = function (vertices, offset, fg, bg, ...where) {
+    update.call(this, vertices, offset, fg, bg, ...where);
+    if (!(fg & INVERSE) && !(bg & BACKGROUND)) vertices.attributes[offset + 7] = 0;
+  };
+}
+
 export class TerminalFleet {
   // The transport is what a face is actually plugged into: today's loopback/Tailscale
   // WebSocket, or an AgentCore shell. It owns opening a face and encoding a resize,
@@ -115,6 +137,7 @@ export class TerminalFleet {
         const webgl = new WebglAddon();
         webgl.onContextLoss(() => webgl.dispose());
         term.loadAddon(webgl);
+        clearGround(webgl);
       } catch (error) {
         console.warn(`WebGL renderer unavailable for ${facet.name}; using xterm fallback`, error);
       }
