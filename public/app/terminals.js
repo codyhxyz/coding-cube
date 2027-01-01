@@ -42,7 +42,7 @@ export class TerminalFleet {
   attach() {
     this.attached = true;
     for (const entry of this.entries.values()) {
-      if (!entry.ws && isPageActive()) this.#connect(entry);
+      if (!entry.ws && !entry.held && isPageActive()) this.#connect(entry);
     }
   }
 
@@ -60,6 +60,8 @@ export class TerminalFleet {
     for (const entry of this.entries.values()) {
       const ws = entry.ws;
       entry.ws = null;
+      entry.held = false;
+      delete entry.commands.retry;
       ws?.close();
       this.#openLocalShell(entry);
     }
@@ -116,7 +118,10 @@ export class TerminalFleet {
       } catch (error) {
         console.warn(`WebGL renderer unavailable for ${facet.name}; using xterm fallback`, error);
       }
-      const entry = { facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null, busy: false, waiting: false, settling: 0 };
+      const entry = {
+        facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null, held: false, commands: { ...this.commands },
+        busy: false, waiting: false, settling: 0,
+      };
       this.entries.set(facet.face, entry);
       term.onBell(() => this.#setWaiting(entry, true));
       term.onWriteParsed(() => this.#listen(entry));
@@ -195,7 +200,7 @@ export class TerminalFleet {
     if (active && reading) this.#setWaiting(reading, false);
     for (const entry of this.entries.values()) {
       entry.term.options.cursorBlink = active;
-      if (this.attached && active && !entry.ws) this.#connect(entry);
+      if (this.attached && active && !entry.ws && !entry.held) this.#connect(entry);
     }
   }
 
@@ -272,7 +277,7 @@ export class TerminalFleet {
   #openLocalShell(entry) {
     if (entry.shell) return;
     entry.term.write('\x1b[2J\x1b[H');
-    entry.shell = createLocalShell({ term: entry.term, facet: entry.facet, commands: this.commands });
+    entry.shell = createLocalShell({ term: entry.term, facet: entry.facet, commands: entry.commands });
   }
 
   #closeLocalShell(entry) {
@@ -285,6 +290,8 @@ export class TerminalFleet {
     let attach;
     let counted = false;
     entry.ws = ws;
+    entry.held = false;
+    delete entry.commands.retry;
 
     ws.addEventListener('open', () => {
       entry.openedAt = Date.now();
@@ -320,9 +327,13 @@ export class TerminalFleet {
       // wrote it across the line being typed, once a second.
       this.#openLocalShell(entry);
       if (event.code === 1011) {
+        // Trying a gateway again can type into whatever Herdr has on screen, so it waits to be
+        // asked. Coming back to the page is how a cloud face recovers.
+        entry.held = Boolean(this.transport.holdsRefusedFaces);
+        entry.commands.retry = () => this.#connect(entry);
         const message = /AWS login required/i.test(event.reason)
-          ? 'AWS login required; run `aws login`, then choose Retry'
-          : `terminal unavailable${event.reason ? `: ${event.reason}` : ''}; choose Retry to try again`;
+          ? 'AWS login required. Run `aws login`, then type retry here.'
+          : `${event.reason || 'This terminal closed'}. Type retry to try again.`;
         entry.shell.println(`\x1b[31m${message}\x1b[0m`);
         entry.shell.reprompt();
         return;
@@ -337,7 +348,7 @@ export class TerminalFleet {
       entry.shell.println(`\x1b[33mchannel closed${why}; retrying in ${Math.ceil(delay / 1000)}s…\x1b[0m`);
       entry.shell.reprompt();
       setTimeout(() => {
-        if (this.attached && isPageActive() && !entry.ws) this.#connect(entry);
+        if (this.attached && isPageActive() && !entry.ws && !entry.held) this.#connect(entry);
       }, delay);
     });
   }

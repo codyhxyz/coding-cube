@@ -2,7 +2,8 @@
 
 The container image the cloud cube runs in: one AgentCore microVM holding Herdr, the
 faces' shells, and `src/server/agentcore.js` answering `/ping`, `/invocations` and `/ws`
-on port 8080. This is live infrastructure. It started as the AgentCore spike, and the
+on port 8080. Nothing is deployed from it now
+(checked 2027-01-01). It started as the AgentCore spike, and the
 spike's plan and measurements stay in [`../../spike/`](../../spike/) as the record of how
 these choices were made.
 

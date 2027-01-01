@@ -200,6 +200,7 @@ export class SpaceController {
         distance: 0,
         moved: false,
         panelFace: startFace,
+        turn: sideways(this.rotation.x),
         second: null,
         pair: null,
       };
@@ -227,10 +228,10 @@ export class SpaceController {
       this.drag.distance += Math.hypot(dx, dy) + Math.abs(spanDelta);
       if (this.drag.distance > 4) this.drag.moved = true;
 
-      this.rotation.y += dx * DRAG_SENSITIVITY;
+      this.rotation.y += dx * this.drag.turn * DRAG_SENSITIVITY;
       this.rotation.x -= dy * DRAG_SENSITIVITY;
       if (dx || dy) {
-        this.drag.velocity = dragVelocity(dx, dy, time - this.drag.time);
+        this.drag.velocity = dragVelocity(dx * this.drag.turn, dy, time - this.drag.time);
         this.drag.time = time;
       } else if (spanDelta) {
         this.drag.velocity = { x: 0, y: 0 };
@@ -335,7 +336,7 @@ export class SpaceController {
     if (!this.zeroGravity || this.inertia || (!dx && !dy)) return;
     const now = Date.now();
     this.#advance(now);
-    this.velocity.y += dx * strength;
+    this.velocity.y += dx * sideways(this.rotation.x) * strength;
     this.velocity.x -= dy * strength;
     const speed = Math.hypot(this.velocity.x, this.velocity.y);
     if (speed > MAX_ANGULAR_SPEED) {
@@ -452,6 +453,14 @@ function inputPair(a, b) {
     y: (a.y + b.y) / 2,
     span: Math.hypot(a.x - b.x, a.y - b.y),
   };
+}
+
+// The cube spins about its own upright axis, so upside down the side facing you would turn
+// against the hand. A drag keeps the answer it started with: changing it as the cube tips
+// over would reverse the spin under a moving hand. A cap counts as upright,
+// and the Crown is looked at from six degrees past vertical.
+function sideways(tilt) {
+  return Math.cos(tilt * Math.PI / 180) < -0.2 ? -1 : 1;
 }
 
 function nearestTurn(angle, current) {
