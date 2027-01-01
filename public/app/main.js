@@ -513,6 +513,7 @@ async function connectHost({ requested = false } = {}) {
     if (!cloud) await startup.decide(activeHost());
     if (attempt !== connectAttempt) return;
     fleet.attach();
+    if (requested) fleet.retryNow();
   } catch (error) {
     if (attempt !== connectAttempt) return;
     setConnectionState(wasConnected ? 'lost' : 'unpaired');
