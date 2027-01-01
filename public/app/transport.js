@@ -100,6 +100,7 @@ export function createOriginTransport(host = activeHost(), { tabFor = () => null
   return {
     id: host.origin,
     name: host.name,
+    holdsRefusedFaces: true,
     openTerminal(face, slot = 0) {
       const tab = tabFor(face);
       return new WebSocket(hostWebSocket(`/ws/pty?face=${face}&slot=${slot}${tab ? `&tab=${encodeURIComponent(tab)}` : ''}`));

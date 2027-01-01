@@ -661,7 +661,7 @@ try {
   assert.match(terminalSource, /WebglAddon/, 'official WebGL addon should be used');
   assert.match(terminalSource, /attachCustomKeyEventHandler/, 'terminal should install the command-key bindings');
   assert.match(terminalSource, /Math\.min\(1000 \* 2 \*\* entry\.failures\+\+, 60_000\)/, 'terminal retries should back off to a one-minute ceiling');
-  assert.match(terminalSource, /AWS login required; run `aws login`, then choose Retry/, 'expired AWS login should require explicit recovery instead of reconnecting');
+  assert.match(terminalSource, /AWS login required\. Run `aws login`, then type retry here\./, 'expired AWS login should require explicit recovery instead of reconnecting');
   const windowActivity = terminalSource.match(/setWindowActive\(active\) \{([\s\S]*?)\n  \}/)?.[1] || '';
   assert.doesNotMatch(windowActivity, /ws\.close\(\)/, 'switching tabs should preserve terminal sockets and screen state');
   assert.match(
@@ -1976,6 +1976,14 @@ function checkTwoInputSpace() {
     assert.ok(Math.abs(space.rotation.y - initialY - 5.6) < 1e-12, 'one-hand orbit should resume after rebaselining');
     space.dragInput({ type: 'end', id: 'hand-right', time: 50 });
     assert.equal(space.drag, null);
+
+    for (const [tilt, turned, what] of [[195, -2.8, 'upside down, a drag should still pull the side facing you along'], [-96, 2.8, 'dragging away from the Crown should follow the hand'], [270, 2.8, 'a cap should turn the same way whichever way round it was reached']]) {
+      space.rotation = { x: tilt, y: 0 };
+      space.dragInput({ type: 'start', id: 'hand-left', x: 0, y: 0, time: 60 });
+      space.dragInput({ type: 'move', id: 'hand-left', x: 10, y: 0, time: 62 });
+      assert.ok(Math.abs(space.rotation.y - turned) < 1e-12 && Math.sign(space.drag.velocity.y) === Math.sign(turned), what);
+      space.dragInput({ type: 'cancel', id: 'hand-left', time: 64 });
+    }
 
     space.rotation = { x: -8, y: 700 };
     space.focus(2);

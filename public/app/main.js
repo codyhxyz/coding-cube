@@ -455,6 +455,8 @@ async function connectHost({ requested = false } = {}) {
       }
       return;
     }
+    // Before anything waits, because a newer attempt nobody asked for can replace this one.
+    if (requested) fleet.retryNow();
     if (!cloud && isLoopbackHost()) desktopShells.href = hostHttp('/');
     const plan = connectionPlan();
     if (plan.type === 'mixed-content') {
@@ -765,7 +767,6 @@ function hostRow(host, now) {
         return;
       }
       clearCancel();
-      fleet.retryNow();
       connectHost({ requested: true });
     });
     item.append(act);

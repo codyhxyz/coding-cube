@@ -24,8 +24,6 @@
   /* The cube. */
   --cube: min(60vmin, 580px);
   --half: calc(var(--cube) / 2);
-  --rx: -22deg;
-  --ry: 34deg;
   --scale: 1;
   --face-opacity: 1;
 
@@ -195,6 +193,11 @@ a { color: inherit; text-underline-offset: 3px; }
   perspective-origin: 50% 49%;
   touch-action: none;
 }
+
+/* Turning the cube changes these every frame. Inherited, each change restyled everything
+   inside it, all the terminals included; only .rig reads them. */
+@property --rx { syntax: "<angle>"; inherits: false; initial-value: -22deg; }
+@property --ry { syntax: "<angle>"; inherits: false; initial-value: 34deg; }
 
 /* A prism, not a cube: --sides side panels around the vertical axis plus two caps.
    Four sides is the square prism the product shipped with, and every number below is
