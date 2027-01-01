@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import pty from 'node-pty';
 import WebSocket from 'ws';
 import { SwipeGate } from '../public/app/air-swipe.js';
 import { plainLabel } from '../public/app/herdr.js';
@@ -64,10 +65,12 @@ import {
   selectCubeFaces,
   sessionPaneIds,
   listHerdrTabs,
+  locateFace,
   locateTab,
+  stillLocated,
   watchHerdrState,
 } from '../src/server/herdr-state.js';
-import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow } from '../src/server/herdr-window.js';
+import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow } from '../src/server/herdr-window.js';
 import { arrange, place, startMode } from '../public/app/startup.js';
 import { browserOriginAllowed } from '../src/server/origin.js';
 import { createBusyTracker } from '../src/server/busy.js';
@@ -497,7 +500,6 @@ function readTerminalQr(block) {
 // A face is a whole Herdr window that aims itself at its home tab through its own
 // keyboard, because nothing in Herdr's API can aim one client (see herdr-window.js).
 assert.deepEqual(HERDR_WINDOW_ARGS, ['--session', 'default'], 'a face is a whole herdr client on the default session, not one attached pane');
-assert.deepEqual(steerKeys(2), ['\x02', 'g', '/', 'Face 3', '\r'], 'a window finds its home tab with prefix, Go to, search, Enter');
 assert.deepEqual(
   Object.keys(herdrWindowEnv({ HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p1', HERDR_SOCKET_PATH: '/x', PATH: '/bin' })),
   ['PATH'],
@@ -1156,8 +1158,9 @@ async function checkFaceCount() {
 // pane the window opened on, which can be a working agent. So every key waits for the
 // answer to the one before, and silence means nothing more is typed.
 async function checkSteering() {
-  const steer = (keys) => {
+  const steer = (keys, still = true) => {
     const typed = [];
+    const events = [];
     let say;
     const control = steerWindow(0, {
       onData: (listener) => {
@@ -1165,21 +1168,33 @@ async function checkSteering() {
         return () => { say = () => {}; };
       },
       write: (key) => typed.push(key),
+      shrink: () => {
+        events.push('shrink');
+        return 23;
+      },
+      confirm: async () => still,
+      onDone: () => events.push('done'),
+      onGiveUp: (why, again) => events.push(`${why}; again: ${again}`),
       keys,
     });
-    return { typed, control, say: (text) => say(text) };
+    return { typed, events, control, say: (text) => say(text) };
   };
   const keys = steerToPane({ paneId: 'w1:p1', above: 2 });
   assert.deepEqual(keys, ['\x02', 'g', '/', 'w1:p1', '\x1b[B', '\x1b[B', '\r'], 'an exact tab is found by pane id, past the rows that only share its prefix');
 
   const window = steer(keys);
+  window.control.input('first ');
+  window.control.input('\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\');
+  window.control.input('\x1b[?1;2c');
+  assert.deepEqual(window.typed.splice(0), ['\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\', '\x1b[?1;2c'], 'Herdr waits for what the terminal itself answers, and only for that');
   window.say('\x1b[?1049h');
   await sleep(400);
   assert.deepEqual(window.typed, [], 'the alternate screen opens before the client is connected, so it is not an invitation to type');
   window.say('\x1b[?2026h machines');
   await waitUntil(() => window.typed.length === 1);
   assert.deepEqual(window.typed, ['\x02'], 'the first drawn frame is');
-  assert.equal(window.control.typing, true, 'viewers wait while it types');
+  assert.equal(window.control.busy, true, 'its size is left alone while it types');
+  window.control.input('\x1b[<35;12;4M');
   window.say('\x1b[?2026h spaces');
   await sleep(120);
   assert.deepEqual(window.typed, ['\x02'], 'nothing follows a prefix that was not taken');
@@ -1193,10 +1208,61 @@ async function checkSteering() {
   window.say('\x1b[?2026h\x1b[2;4H─ G');
   await sleep(120);
   assert.equal(window.typed.length, 3, 'half a title is not an open picker');
-  window.say('o\x1b[2;8Hto ─');
+  window.say('o\x1b[2;9Hto ─');
   assert.equal(window.typed[3], '/', 'the search starts once the picker has the keyboard, however its title was cut up');
-  window.control.stop();
-  assert.equal(window.control.typing, false, 'a stopped steer gives the keyboard back');
+  await waitUntil(() => window.typed.at(-1) === '\r');
+  window.typed.length = 0;
+  const frame = (text) => `\x1b[?2026h${text}\x1b[?2026l`;
+  window.say(frame('\x1b[2;20Hbusy behind the picker\x1b[5;1Hbusy'));
+  assert.deepEqual(window.events, [], 'a program drawing beside the picker does not mean it has closed');
+  window.say(frame('\x1b[2;1H$ npm test, the tab it came from'));
+  assert.deepEqual(window.events, ['shrink'], 'a picker that is drawn over has closed');
+  window.say(frame('\x1b[1;1Hthe tab it came from, still busy'));
+  window.control.input('second');
+  assert.deepEqual(window.typed, [], 'the tab it came from can be drawn once more before it moves');
+  window.say('\x1b[?2004h\x1b[?2026h');
+  assert.deepEqual(window.typed, [], 'nor is it there before the whole frame is');
+  window.say('\x1b[24;1Hthe tab it came from, at an earlier size\x1b[?2026l');
+  await sleep(20);
+  assert.deepEqual(window.typed, [], 'nor does an answer to an earlier size count');
+  window.say('\x1b[?2004h\x1b[?2026h\x1b[23;1Hits own tab\x1b[?2026l');
+  await waitUntil(() => window.events.length === 2);
+  assert.deepEqual(window.events, ['shrink', 'done']);
+  assert.deepEqual(window.typed.filter(Boolean), ['first ', 'second'], 'what was typed arrives, once, in order, and the mouse does not');
+  window.control.input('third');
+  assert.equal(window.typed.at(-1), 'third', 'and from then on goes straight through');
+
+  const deaf = steer(keys);
+  deaf.say(frame(' '));
+  await waitUntil(() => deaf.typed.length === 1);
+  deaf.control.input('x'.repeat(1024 * 1024 + 1));
+  assert.deepEqual(deaf.typed, ['\x02'], 'nothing is typed at a Herdr that has not answered');
+  assert.deepEqual(deaf.events, ['Herdr did not open before too much was typed; again: true'], 'what is held has a limit, at any point');
+
+  // The picker lost its row on the way, and Enter went to the one that moved up.
+  const moved = steer(keys, false);
+  moved.control.input('held');
+  moved.say('\x1b[?2026h');
+  await waitUntil(() => moved.typed.length === 1);
+  moved.say('\x1b[>31u');
+  await waitUntil(() => moved.typed.length === 2);
+  moved.say('\x1b[2;5H Go to ─');
+  await waitUntil(() => moved.typed.at(-1) === '\r');
+  moved.say(frame('\x1b[2;5Hsomebody else\'s'));
+  moved.say(`\x1b[?2004h${frame('\x1b[23;1Hsomebody else\'s tab')}`);
+  await waitUntil(() => moved.events.length === 2);
+  assert.deepEqual(moved.events, ['shrink', 'Herdr did not keep its tab where it was; again: true']);
+  assert.ok(!moved.typed.includes('held'), 'the wrong tab is not typed into');
+
+  const silent = steer(keys);
+  silent.control.input('held');
+  silent.control.input('x'.repeat(1024 * 1024));
+  silent.control.input('late');
+  const stopped = steer(keys);
+  stopped.control.input('held');
+  stopped.control.stop();
+  stopped.control.input('late');
+  assert.deepEqual([silent.typed, stopped.typed], [[], []], 'a window that never arrived is never typed into');
 }
 
 function checkStartup() {
@@ -1227,6 +1293,17 @@ function checkStartup() {
   envelope.result.snapshot.tabs.reverse();
   assert.deepEqual(locateTab(envelope, 'w1:t1'), { paneId: 'w1:p1', above: 1 }, 'a tab moved below one sharing its id prefix is a row further down');
   assert.equal(locateTab(envelope, 'w9:t9'), null, 'a closed tab has no location');
+  const before = locateTab(envelope, 'w1:t1');
+  assert.equal(stillLocated(envelope, before), true);
+  const without = (id) => ({ result: { snapshot: { ...envelope.result.snapshot, panes: envelope.result.snapshot.panes.filter(({ pane_id }) => pane_id !== id) } } });
+  assert.equal(stillLocated(without('w1:p1'), before), false, 'a pane that closed is no longer there, though a longer id still matches its own');
+  assert.equal(stillLocated(without('w1:p12'), before), false, 'nor is it where it was once the row above it has closed');
+  const faces9 = structuredClone(envelope);
+  const [decoy, face1] = faces9.result.snapshot.tabs.filter(({ tab_id }) => tab_id === 'w1:t1' || tab_id === 'w2:t1');
+  for (const face of [decoy, face1]) face.label = 'Face 1';
+  const own = [decoy, face1].find(({ workspace_id }) => workspace_id === 'w2');
+  assert.equal(locateFace(faces9, 'Coding Cube', 0).paneId, own.tab_id.replace('t', 'p'), 'a face is found in the cube\'s own workspace, whatever another one calls its tabs');
+  assert.equal(locateFace(faces9, 'Coding Cube', 6), null, 'a face with no tab has no location');
 
   assert.equal(plainLabel({ label: '[3] Face 3', number: 4 }, 3), 'Face 3', 'the switch hint is a position; the number stops matching it once any tab has closed');
 
@@ -1612,15 +1689,32 @@ async function checkHerdrStateEndpoint() {
     // Answers keys the way a real client does, and echoes whatever it was sent up to Enter.
     const windowPath = path.join(directory, 'window.mjs');
     await writeFile(windowPath, `
+import { appendFileSync, existsSync, rmSync } from 'node:fs';
+rmSync(process.env.CODING_CUBE_TEST_HERDR_STATE + '.stopped', { force: true });
 process.stdin.setRawMode(true);
 process.stdout.write('window:' + (process.env.HERDR_ENV ?? 'clean') + '\\x1b[?1049h\\x1b[?2026h');
-process.stdout.on('resize', () => process.stdout.write('paint:' + process.stdout.rows + ' ' + process.stdout.columns + '\\n'));
+process.stdout.on('resize', () => process.stdout.write('\\x1b[?2004h\\x1b[?2026hpaint:' + process.stdout.rows + ' ' + process.stdout.columns + '\\n\\x1b[?2026l'));
 process.on('SIGHUP', () => { process.stdout.write('bye '.repeat(100000)); process.exit(0); });
 const flood = () => process.stdout.write('flood '.repeat(10000), () => setImmediate(flood));
 let line = '';
+// Until Herdr takes the prefix, what is typed goes to the program in the tab it opened on.
+const late = existsSync(process.env.CODING_CUBE_TEST_HERDR_STATE + '.late');
+let program = late || existsSync(process.env.CODING_CUBE_TEST_HERDR_STATE + '.deaf');
+if (program) setTimeout(() => {
+  const { columns, rows } = process.stdout;
+  const at = (row, text) => '\\x1b[' + row + ';9H' + text;
+  process.stdout.write('\\x1b[?2004h\\x1b[?2026h\\x1b[1;1H' + ' '.repeat(columns) + '\\x1b[' + rows + ';1H' + ' '.repeat(columns)
+    + at(7, '┌' + '─'.repeat(columns - 18) + '┐') + at(rows - 6, '└' + '─'.repeat(columns - 18) + '┘') + '\\x1b[?2026l');
+}, 100);
 process.stdin.on('data', (data) => {
+  if (program) {
+    appendFileSync(process.env.CODING_CUBE_TEST_HERDR_STATE + '.program', data);
+    if (late && String(data) === '\\x02') setTimeout(() => { program = false; line = '\\x02'; process.stdout.write('\\x1b[>31u'); }, 1500);
+    return;
+  }
   for (const key of String(data)) {
     if (key === '\\r') {
+      if (line.startsWith('\\x02')) process.stdout.write('\\x1b[2;5H$ another tab');
       process.stdout.write('echo:' + line.replace('\\x02', '^B') + ':size:' + process.stdout.rows + ' ' + process.stdout.columns + '\\n');
       if (line === 'flood') flood();
       if (line === 'leave') { process.stdout.write('flood '.repeat(3000000)); process.exit(0); }
@@ -1629,7 +1723,7 @@ process.stdin.on('data', (data) => {
     }
     line += key;
     if (line === '\\x02') process.stdout.write('\\x1b[>31u');
-    if (line === '\\x02g') process.stdout.write(' Go to ');
+    if (line === '\\x02g' && !existsSync(process.env.CODING_CUBE_TEST_HERDR_STATE + '.rebound')) process.stdout.write('\\x1b[2;5H Go to ─');
   }
 });
 `);
@@ -1638,6 +1732,7 @@ if [ "$1:$2:$3:$4" = "--session:default:status:server" ]; then
   printf 'status: running\\nsocket: %s\\n' "$CODING_CUBE_TEST_HERDR_SOCKET"
 elif [ "$1:$2:$3:$4" = "--session:default:api:snapshot" ]; then
   if [ -e "$CODING_CUBE_TEST_HERDR_STATE.slow" ]; then sleep 0.7; fi
+  if [ -e "$CODING_CUBE_TEST_HERDR_STATE.stopped" ]; then echo '{"error":{"code":"server_not_running"}}' >&2; exit 1; fi
   cat "$CODING_CUBE_TEST_HERDR_STATE"
 elif [ "$#" = 2 ] && [ "$1:$2" = "--session:default" ]; then
   exec ${JSON.stringify(process.execPath)} ${JSON.stringify(windowPath)}
@@ -1653,9 +1748,16 @@ fi
     const face = await openPty(wsBase, 2, 0);
     // A whole herdr client, with no herdr pane context leaking in from whatever spawned
     // the gateway — herdr refuses to start nested.
+    // What is typed before the window is on its tab waits, and then arrives whole.
+    face.input('too ');
     await face.waitFor('window:clean');
+    face.input('soon\r');
     // Once it has drawn, it types its own way home: prefix, Go to, search, Enter.
-    await face.waitFor('echo:^Bg/Face 3:size:24 80');
+    await face.waitFor('echo:^Bg/w9:p3:size:24 80');
+    // Its size goes down a row and back, and only the answer to that says it has arrived.
+    await face.waitFor('paint:23 80');
+    await face.waitFor('echo:too soon:');
+    await face.waitFor('paint:24 80');
     face.input('cube-probe\r');
     await face.waitFor('echo:cube-probe:size:24 80');
     // A second device is put in the alternate screen with autowrap off, which Herdr says only
@@ -1673,7 +1775,7 @@ fi
     // still asking Herdr about its tabs, and says its size just once, must be drawn for
     // anyway, and must not lose what was typed in the meantime.
     const first = await openPty(wsBase, 3, 0);
-    await first.waitFor('echo:^Bg/Face 4:size:24 80');
+    await first.waitFor('paint:24 80');
     await writeFile(`${statePath}.slow`, '');
     runtime.terminalGrid.preparedAt = 0;
     const joiner = await openPty(wsBase, 3, 0);
@@ -1685,9 +1787,41 @@ fi
     joiner.close();
     first.close();
 
+    // A phone turned round while the window finds its tab: a new size moves the picker, so it
+    // waits too.
+    const turned = await openPty(wsBase, 4, 0);
+    await waitUntil(() => runtime.terminalGrid.sessions.get('4.0')?.steer.busy);
+    turned.input(sizeFrame(70, 20));
+    await turned.waitFor('echo:^Bg/w9:p5:size:24 80');
+    await turned.waitFor('paint:20 70');
+    turned.close();
+    // The page asks for a row less and back just after it opens. When only the first of those
+    // is in time, the window is already a row smaller than its device, and has to be made
+    // smaller still before Herdr has anything to answer.
+    const nudged = await openPty(wsBase, 4, 0);
+    nudged.input(sizeFrame(80, 23));
+    await waitUntil(() => runtime.terminalGrid.sessions.get('4.0')?.steer.busy);
+    nudged.input(sizeFrame(80, 24));
+    nudged.input('nudged\r');
+    await nudged.waitFor('echo:^Bg/w9:p5:size:23 80');
+    await nudged.waitFor('paint:22 80');
+    await nudged.waitFor('echo:nudged:');
+    await nudged.waitFor('paint:24 80');
+    nudged.close();
+
     await checkClosedWindows(wsBase, runtime.terminalGrid);
+    await checkLostWindows(wsBase, statePath);
+    await checkBoxedProgram(wsBase, statePath);
+    await checkCloudWindow(executable);
 
     // The startup window's half: the tabs on offer, and a face opened on one of them.
+    // Somebody may have stopped Herdr on purpose. Looking does not start it; a face does.
+    await writeFile(`${statePath}.stopped`, '');
+    assert.deepEqual(await (await fetch(`${httpBase}/api/herdr/tabs`)).json(), { tabs: [] }, 'a stopped Herdr has no tabs');
+    await stat(`${statePath}.stopped`);
+    const starter = await openPty(wsBase, 2, 0);
+    await starter.waitFor('echo:^Bg/w9:p3:');
+    starter.close();
     const offered = (await (await fetch(`${httpBase}/api/herdr/tabs`)).json()).tabs;
     assert.equal(offered.length, 6, 'the page is offered the tabs of the session');
     const chosen = await openPty(wsBase, 0, 0, '&tab=w9%3At5');
@@ -2116,6 +2250,85 @@ async function checkStalledDevice(wsBase, grid) {
   stalled.ws.close();
 }
 
+// A window that cannot reach its tab may be on any other, so it is closed, not typed into.
+async function checkLostWindows(wsBase, statePath) {
+  const open = async (query) => {
+    const ws = new WebSocket(`${wsBase}/ws/pty?${query}`);
+    let output = '';
+    ws.on('message', (raw) => { output += raw; });
+    let why = 'still open';
+    ws.once('close', (code, reason) => { why = `${code} ${reason}`; });
+    await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject));
+    ws.send('meant for my own tab\r');
+    await waitUntil(() => why !== 'still open', 8000);
+    return { why, output };
+  };
+
+  const shut = await open('face=0&slot=0&tab=w9%3At99');
+  assert.equal(shut.why, '1013 its Herdr tab is closed');
+  assert.equal(shut.output, '', 'no window is opened for a tab that is not there');
+
+  // Every try types the keys into whatever is on screen, so the page must not go on trying.
+  await writeFile(`${statePath}.rebound`, '');
+  const rebound = await open('face=0&slot=0');
+  await rm(`${statePath}.rebound`);
+  assert.equal(rebound.why, '1011 Herdr did not open its Go to picker');
+  assert.doesNotMatch(rebound.output, /echo:/, 'nothing that was typed is delivered');
+  assert.ok(rebound.output.endsWith('\x1bc'), 'the page gets its terminal back with line wrapping on, to say why');
+}
+
+// The tab a window opens on can hold anything, and a box in the middle of the screen looks
+// just like Herdr's own welcome. Until the window is on its own tab, that program gets the
+// prefix and nothing that a person types, whether Herdr answers late or never.
+async function checkBoxedProgram(wsBase, statePath) {
+  for (const answer of ['late', 'deaf']) {
+    await writeFile(`${statePath}.${answer}`, '');
+    const ws = new WebSocket(`${wsBase}/ws/pty?face=1&slot=0`);
+    let output = '';
+    let why = 'still open';
+    ws.on('message', (raw) => { output += raw; });
+    ws.on('close', (code, reason) => { why = `${code} ${reason}`; });
+    await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject));
+    ws.send(sizeFrame(61, 27));
+    await waitUntil(() => output.includes('┌'));
+    const typing = setInterval(() => {
+      for (const keys of ['\r', '\x1b', '\t', '\x1b[A', 'y', '\x1b[<0;30;13M']) if (ws.readyState === ws.OPEN) ws.send(keys);
+    }, 100);
+    await waitUntil(() => output.includes('echo:^Bg/w9:p2:') || why !== 'still open', 8000);
+    clearInterval(typing);
+    ws.close();
+    await rm(`${statePath}.${answer}`);
+    assert.equal(await readFile(`${statePath}.program`, 'utf8'), '\x02', `the program got what a person typed, with the prefix answered ${answer === 'late' ? 'late' : 'never'}`);
+    await rm(`${statePath}.program`);
+    if (answer === 'late') assert.match(output, /echo:\^Bg\/w9:p2:size:27 61/, 'a late answer is still an answer');
+    else assert.equal(why, '1011 Herdr needs you: open it in a terminal once');
+  }
+}
+
+// The cloud's window sits in a terminal the platform owns, and has the same rule to keep.
+async function checkCloudWindow(herdr) {
+  const window = pty.spawn(process.execPath, ['infra/runtime/bin/cube-window', '2'], {
+    cols: 80,
+    rows: 24,
+    env: { ...process.env, CODING_CUBE_ROOT: process.cwd(), CODING_CUBE_HERDR: herdr },
+  });
+  let output = '';
+  window.onData((chunk) => { output += chunk; });
+  await waitUntil(() => output.includes('window:clean'));
+  window.write('too soon\r');
+  // As above: a row less in time, and the way back not.
+  window.resize(80, 23);
+  await waitUntil(() => output.includes('Go to'));
+  window.resize(80, 24);
+  await waitUntil(() => output.includes('echo:too soon:'));
+  assert.match(output, /echo:\^Bg\/w9:p2:size:23 80[^]*paint:22 80[^]*echo:too soon:/, 'what is typed early waits for the tab');
+  await waitUntil(() => output.includes('paint:24 80'));
+  assert.match(output, /paint:24 80/, 'and the window gets its size back');
+  const exited = new Promise((resolve) => window.onExit(resolve));
+  window.kill();
+  await exited;
+}
+
 // A program prints as it exits, and hangs there if its terminal has been paused and is not
 // read again, holding the terminal open for as long as the gateway runs.
 async function checkClosedWindows(wsBase, grid) {
@@ -2135,7 +2348,7 @@ async function checkClosedWindows(wsBase, grid) {
     ws.on('error', () => {});
     await new Promise((resolve) => ws.once('open', resolve));
     ws.send(sizeFrame(100, 30));
-    await waitUntil(() => output.includes(`echo:^Bg/Face ${face + 1}:`));
+    await waitUntil(() => output.includes(`echo:^Bg/w9:p${face + 1}:`));
     return { ws, session: grid.sessions.get(`${face}.0`), output: () => output };
   };
   const waiting = ({ session }) => Math.max(...[...session.clients].map((client) => client.bufferedAmount));

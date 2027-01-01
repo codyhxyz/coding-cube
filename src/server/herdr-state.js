@@ -167,6 +167,10 @@ function labelled(items, label) {
   return items.filter((item, index) => plainLabel(item, index + 1) === label);
 }
 
+export function isHerdrStopped(error) {
+  return `${error?.stdout}${error?.stderr}`.includes('server_not_running');
+}
+
 export function readHerdrSnapshot(executable) {
   return runHerdr(executable, ['api', 'snapshot']);
 }
@@ -214,16 +218,38 @@ export function listHerdrTabs(envelope, workspaceLabel = DEFAULT_WORKSPACE) {
 // many rows the Go to picker lists above that pane. The picker matches a pane id anywhere
 // in a row, so "w5:p1" also finds "w5:p12"; it lists rows in workspace, tab, pane order.
 export function locateTab(envelope, tabId) {
+  const panes = panesInOrder(envelope);
+  const target = envelope.result.snapshot.layouts?.find(({ tab_id }) => tab_id === tabId)?.focused_pane_id
+    ?? panes.find(({ tab_id }) => tab_id === tabId)?.pane_id;
+  return target ? { paneId: target, above: rowsAbove(panes, target) } : null;
+}
+
+function rowsAbove(panes, paneId) {
+  return panes.filter(({ pane_id }) => pane_id.toLowerCase().includes(paneId.toLowerCase())).findIndex(({ pane_id }) => pane_id === paneId);
+}
+
+// Whether the picker still has this pane where locateTab() found it.
+export function stillLocated(envelope, { paneId, above }) {
+  return rowsAbove(panesInOrder(envelope), paneId) === above;
+}
+
+function panesInOrder(envelope) {
   const snapshot = envelope?.result?.snapshot;
   if (!snapshot) throw new Error('HerdR snapshot is missing');
-  const panes = snapshot.workspaces
+  return snapshot.workspaces
     .flatMap(({ workspace_id: id }) => snapshot.tabs.filter((tab) => tab.workspace_id === id))
     .flatMap(({ tab_id: id }) => snapshot.panes.filter((pane) => pane.tab_id === id));
-  const target = snapshot.layouts?.find(({ tab_id }) => tab_id === tabId)?.focused_pane_id
-    ?? panes.find(({ tab_id }) => tab_id === tabId)?.pane_id;
-  if (!target) return null;
-  const matches = panes.filter(({ pane_id }) => pane_id.toLowerCase().includes(target.toLowerCase()));
-  return { paneId: target, above: matches.findIndex(({ pane_id }) => pane_id === target) };
+}
+
+// The same for a face's own Face N tab, or null when the cube's workspace has none. Unlike
+// selectCubeFaces() it does not mind what the person has done with the tab since.
+export function locateFace(envelope, workspaceLabel, face) {
+  const snapshot = envelope?.result?.snapshot;
+  if (!snapshot) throw new Error('HerdR snapshot is missing');
+  const [workspace] = labelled(snapshot.workspaces, workspaceLabel);
+  const tabs = snapshot.tabs.filter(({ workspace_id }) => workspace_id === workspace?.workspace_id);
+  const [tab] = labelled(tabs, `Face ${face + 1}`);
+  return tab ? locateTab(envelope, tab.tab_id) : null;
 }
 
 // The panes /ping judges: every terminal in the session. A face is a whole Herdr
