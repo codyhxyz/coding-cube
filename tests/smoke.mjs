@@ -1232,6 +1232,13 @@ async function checkSteering() {
   window.control.input('third');
   assert.equal(window.typed.at(-1), 'third', 'and from then on goes straight through');
 
+  const deaf = steer(keys);
+  deaf.say(frame(' '));
+  await waitUntil(() => deaf.typed.length === 1);
+  deaf.control.input('x'.repeat(1024 * 1024 + 1));
+  assert.deepEqual(deaf.typed, ['\x02'], 'nothing is typed at a Herdr that has not answered');
+  assert.deepEqual(deaf.events, ['Herdr did not open before too much was typed; again: true'], 'what is held has a limit, at any point');
+
   // The picker lost its row on the way, and Enter went to the one that moved up.
   const moved = steer(keys, false);
   moved.control.input('held');
