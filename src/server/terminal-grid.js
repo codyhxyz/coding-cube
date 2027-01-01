@@ -2,7 +2,7 @@ import os from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import pty from 'node-pty';
 import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isHerdrStopped, isMissingCubeWorkspace, listHerdrTabs, locateFace, locateTab, MAX_FACE_COUNT, readHerdrSnapshot, readHerdrState, stillLocated } from './herdr-state.js';
-import { HERDR_JOIN, HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow } from './herdr-window.js';
+import { HERDR_JOIN, HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow, windowSize } from './herdr-window.js';
 import { PLAIN_SHELL } from '../../public/app/herdr.js';
 import { chooseShell, repairDarwinPtyHelper, resolveExecutable } from './shell.js';
 import { TerminalHistory } from './terminal-history.js';
@@ -15,6 +15,10 @@ const SLOT_MIN = 0;
 // Faces x slots is the addressable grid; the two bounds are independent and nothing
 // here has ever assumed one from the other.
 const SLOT_MAX = 3;
+// How much a browser may send before its terminal exists. Typing and a paste fit; each
+// message also counts for what it costs to hold, or a million tiny ones would pass.
+const EARLY_LIMIT = 1024 * 1024;
+const EARLY_MESSAGE_COST = 256;
 const RESIZE_MAGIC = Buffer.from('CUBE');
 const REDRAW_MS = 60;
 // The page tries again by itself after the first, and waits for a person after the second.
@@ -164,16 +168,27 @@ export class TerminalGrid {
     // from the moment it opens. What arrives before there is a terminal waits for it.
     let session = null;
     const early = [];
+    let held = 0;
     ws.on('message', (raw, isBinary) => {
-      if (session) this.#receive(session, ws, raw, isBinary);
-      else early.push([raw, isBinary]);
+      if (session) {
+        this.#receive(session, ws, raw, isBinary);
+        return;
+      }
+      if (held > EARLY_LIMIT) return;
+      held += raw.length + EARLY_MESSAGE_COST;
+      early.push([raw, isBinary]);
+      if (held <= EARLY_LIMIT) return;
+      // Part of what was typed is worse than none of it, so nothing is delivered.
+      early.length = 0;
+      console.error(`face ${face + 1} closed: over ${EARLY_LIMIT} bytes arrived before its terminal opened`);
+      refuse(ws, NOT_READY, 'too much typed too soon');
     });
     let target;
     try {
       target = await this.#aim(face, tab);
     } catch (error) {
       console.error(`face ${face + 1} closed before it reached its tab, and what was typed into it is dropped: ${error.message}`);
-      ws.close(NOT_READY, tab ? 'its Herdr tab is closed' : 'Herdr is not ready');
+      refuse(ws, NOT_READY, tab ? 'its Herdr tab is closed' : 'Herdr is not ready');
       return null;
     }
     // A browser that gave up meanwhile has already fired 'close'. Joining now registers a
@@ -251,9 +266,9 @@ export class TerminalGrid {
     this.#fit(session);
   }
 
-  // The size its devices asked for.
+  // The size its devices asked for, or what the way to its tab needs: see windowSize().
   #fit(session) {
-    this.#resize(session, session.size);
+    this.#resize(session, windowSize(session.steer, session.size));
   }
 
   // One row smaller than it really is. The size asked for can be newer than that, and a row
@@ -294,16 +309,18 @@ export class TerminalGrid {
     for (const session of [...this.sessions.values()]) this.#closeSession(session);
   }
 
-  #closeSession(session, code = 1001, reason = 'terminal detached') {
+  #closeSession(session) {
     if (this.sessions.get(session.id) !== session) return;
     this.sessions.delete(session.id);
     for (const client of session.clients) {
       try {
-        client.close(code, reason);
+        client.close(1001, 'terminal detached');
       } catch {
         // Client may already be gone.
       }
     }
+    // Nobody is watching now, so what it prints as it exits must not pause it again.
+    session.clients.clear();
     try {
       session.pty.kill();
     } catch {
@@ -368,9 +385,8 @@ export class TerminalGrid {
         confirm: async () => stillLocated(await readHerdrSnapshot(this.herdr), target),
         onDone: () => this.#fit(session),
         onGiveUp: (why, again) => {
-          // Herdr turned line wrapping off, and the page is about to print why on one line.
-          for (const client of session.clients) send(client, '\x1bc');
-          this.#closeSession(session, again ? NOT_READY : NOT_WORKING, why);
+          for (const client of session.clients) refuse(client, again ? NOT_READY : NOT_WORKING, why);
+          this.#closeSession(session);
         },
       });
     }
@@ -393,6 +409,13 @@ function normalizeInteger(value, min, max, fallback = min) {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
   return Math.max(min, Math.min(max, Math.trunc(number)));
+}
+
+// The page prints why on its own shell. The last Herdr window there may have left line
+// wrapping off, which would cut the message short, so the terminal is reset first.
+function refuse(ws, code, why) {
+  send(ws, '\x1bc');
+  ws.close(code, why);
 }
 
 function send(ws, text) {

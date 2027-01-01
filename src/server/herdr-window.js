@@ -55,6 +55,9 @@ const ANSWER_MS = 3000;
 const KEY_GAP_MS = 60;
 const PREFIX_TRIES = 10;
 const HELD_LIMIT = 1024 * 1024;
+// Herdr does not open the picker in a window of 10 rows or fewer, which is what a phone on
+// its side has. Measured on 0.9.5; it does in 11.
+const PICKER_ROWS = 12;
 // Its welcome and its news take every key, and so does a prefix moved to another one. They
 // look like any program with a box on the screen, so nobody's keys are let through to them.
 const UNANSWERED = 'Herdr needs you: open it in a terminal once';
@@ -104,6 +107,12 @@ function findPicker(output) {
 function drawnOver(output, { row, column }) {
   const cells = drawn(output).get(row)?.slice(column, column + PICKER_TITLE.length) ?? '';
   return [...cells].some((cell, index) => cell !== '\0' && cell !== PICKER_TITLE[index]);
+}
+
+// The size a window should have now: the one its viewers asked for, but tall enough for the
+// picker while it is on its way to its tab.
+export function windowSize(steer, { cols, rows }) {
+  return { cols, rows: steer?.pending ? Math.max(rows, PICKER_ROWS) : rows };
 }
 
 // Takes a fresh client to its tab, and keeps what its viewers type until it is there.

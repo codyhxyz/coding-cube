@@ -70,7 +70,7 @@ import {
   stillLocated,
   watchHerdrState,
 } from '../src/server/herdr-state.js';
-import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow } from '../src/server/herdr-window.js';
+import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow, windowSize } from '../src/server/herdr-window.js';
 import { arrange, place, startMode } from '../public/app/startup.js';
 import { browserOriginAllowed } from '../src/server/origin.js';
 import { createBusyTracker } from '../src/server/busy.js';
@@ -745,6 +745,7 @@ try {
   }
 
   await rejectsWebSocketOrigin(wsBase);
+  await checkHelloOrder(wsBase);
   const slot0 = await openPty(wsBase, 0, 0);
   const slot1 = await openPty(wsBase, 0, 1);
   const ownPane = process.env.HERDR_PANE_ID;
@@ -1231,6 +1232,13 @@ async function checkSteering() {
   assert.deepEqual(window.typed.filter(Boolean), ['first ', 'second'], 'what was typed arrives, once, in order, and the mouse does not');
   window.control.input('third');
   assert.equal(window.typed.at(-1), 'third', 'and from then on goes straight through');
+
+  const short = { cols: 28, rows: 10 };
+  const fresh = steer(keys);
+  assert.deepEqual(windowSize(fresh.control, short), { cols: 28, rows: 12 }, 'a short window is made tall enough for the picker');
+  assert.deepEqual(windowSize(fresh.control, { cols: 80, rows: 24 }), { cols: 80, rows: 24 }, 'any other is left alone');
+  assert.deepEqual([windowSize(window.control, short), windowSize(null, short)], [short, short], 'and it is its own size once it has arrived');
+  fresh.control.stop();
 
   const deaf = steer(keys);
   deaf.say(frame(' '));
@@ -1723,7 +1731,7 @@ process.stdin.on('data', (data) => {
     }
     line += key;
     if (line === '\\x02') process.stdout.write('\\x1b[>31u');
-    if (line === '\\x02g' && !existsSync(process.env.CODING_CUBE_TEST_HERDR_STATE + '.rebound')) process.stdout.write('\\x1b[2;5H Go to ─');
+    if (line === '\\x02g' && process.stdout.rows > 10 && !existsSync(process.env.CODING_CUBE_TEST_HERDR_STATE + '.rebound')) process.stdout.write('\\x1b[2;5H Go to ─');
   }
 });
 `);
@@ -1809,6 +1817,17 @@ fi
     await nudged.waitFor('paint:24 80');
     nudged.close();
 
+    // A phone on its side is too short for the picker, so the window is taller until it is
+    // on its tab.
+    const short = await openPty(wsBase, 5, 0);
+    short.input(sizeFrame(28, 10));
+    short.input('on my side\r');
+    await short.waitFor('echo:^Bg/w9:p6:size:12 28');
+    await short.waitFor('echo:on my side:');
+    await short.waitFor('paint:10 28');
+    short.close();
+
+    await checkEarlyFlood(wsBase, runtime.terminalGrid, statePath);
     await checkClosedWindows(wsBase, runtime.terminalGrid);
     await checkLostWindows(wsBase, statePath);
     await checkBoxedProgram(wsBase, statePath);
@@ -2250,6 +2269,23 @@ async function checkStalledDevice(wsBase, grid) {
   stalled.ws.close();
 }
 
+// What a browser sends while the gateway asks Herdr about its tabs is held, up to a point.
+async function checkEarlyFlood(wsBase, grid, statePath) {
+  await writeFile(`${statePath}.slow`, '');
+  const ws = new WebSocket(`${wsBase}/ws/pty?face=4&slot=0`);
+  let output = '';
+  let why = 'still open';
+  ws.on('message', (raw) => { output += raw; });
+  ws.on('close', (code, reason) => { why = `${code} ${reason}`; });
+  await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject));
+  for (let sent = 0; sent < 32; sent += 1) ws.send('x'.repeat(64 * 1024));
+  await waitUntil(() => why !== 'still open');
+  await rm(`${statePath}.slow`);
+  assert.equal(why, '1013 too much typed too soon', 'the page is told why, with a code it retries');
+  assert.equal(output, '\x1bc', 'and nothing but a clean terminal to print it on');
+  assert.equal(grid.sessions.has('4.0'), false, 'no window is opened for it');
+}
+
 // A window that cannot reach its tab may be on any other, so it is closed, not typed into.
 async function checkLostWindows(wsBase, statePath) {
   const open = async (query) => {
@@ -2266,7 +2302,7 @@ async function checkLostWindows(wsBase, statePath) {
 
   const shut = await open('face=0&slot=0&tab=w9%3At99');
   assert.equal(shut.why, '1013 its Herdr tab is closed');
-  assert.equal(shut.output, '', 'no window is opened for a tab that is not there');
+  assert.equal(shut.output, '\x1bc', 'no window is opened for a tab that is not there');
 
   // Every try types the keys into whatever is on screen, so the page must not go on trying.
   await writeFile(`${statePath}.rebound`, '');
@@ -2307,26 +2343,28 @@ async function checkBoxedProgram(wsBase, statePath) {
 
 // The cloud's window sits in a terminal the platform owns, and has the same rule to keep.
 async function checkCloudWindow(herdr) {
-  const window = pty.spawn(process.execPath, ['infra/runtime/bin/cube-window', '2'], {
-    cols: 80,
-    rows: 24,
-    env: { ...process.env, CODING_CUBE_ROOT: process.cwd(), CODING_CUBE_HERDR: herdr },
-  });
-  let output = '';
-  window.onData((chunk) => { output += chunk; });
-  await waitUntil(() => output.includes('window:clean'));
-  window.write('too soon\r');
-  // As above: a row less in time, and the way back not.
-  window.resize(80, 23);
-  await waitUntil(() => output.includes('Go to'));
-  window.resize(80, 24);
-  await waitUntil(() => output.includes('echo:too soon:'));
-  assert.match(output, /echo:\^Bg\/w9:p2:size:23 80[^]*paint:22 80[^]*echo:too soon:/, 'what is typed early waits for the tab');
-  await waitUntil(() => output.includes('paint:24 80'));
-  assert.match(output, /paint:24 80/, 'and the window gets its size back');
-  const exited = new Promise((resolve) => window.onExit(resolve));
-  window.kill();
-  await exited;
+  for (const rows of [24, 10]) {
+    const window = pty.spawn(process.execPath, ['infra/runtime/bin/cube-window', '2'], {
+      cols: 80,
+      rows,
+      env: { ...process.env, CODING_CUBE_ROOT: process.cwd(), CODING_CUBE_HERDR: herdr },
+    });
+    let output = '';
+    window.onData((chunk) => { output += chunk; });
+    const exited = new Promise((resolve) => window.onExit(resolve));
+    await waitUntil(() => output.includes('window:clean'));
+    window.write('too soon\r');
+    // As above: a row less in time, and the way back not.
+    window.resize(80, rows - 1);
+    await waitUntil(() => output.includes('Go to'));
+    window.resize(80, rows);
+    await waitUntil(() => output.includes('echo:too soon:') && output.includes(`paint:${rows} 80`));
+    window.kill();
+    await exited;
+    const steered = Math.max(rows - 1, 12);
+    assert.match(output, new RegExp(`echo:\\^Bg/w9:p2:size:${steered} 80[^]*paint:${steered - 1} 80[^]*echo:too soon:`), 'what is typed early waits for the tab, and a short window is taller until then');
+    assert.match(output.slice(output.indexOf('echo:^Bg')), new RegExp(`paint:${rows} 80`), 'and then it gets its size back');
+  }
 }
 
 // A program prints as it exits, and hangs there if its terminal has been paused and is not
@@ -2374,6 +2412,23 @@ async function checkClosedWindows(wsBase, grid) {
   vanished.ws.terminate();
   await waitUntil(() => !running(vanished.session.pty.pid));
   assert.equal(running(vanished.session.pty.pid), false, 'a window held back for a device that vanished must exit');
+
+  // The same, for one that wakes up and leaves properly, and for a gateway shutting down.
+  for (const shutDown of [false, true]) {
+    const held = await open(2);
+    held.ws.send('flood\r');
+    await waitUntil(() => held.output().includes('flood flood'));
+    held.ws.pause();
+    await waitUntil(() => waiting(held) > 1024 * 1024);
+    if (shutDown) grid.closeAll();
+    else {
+      held.ws.close();
+      held.ws.resume();
+    }
+    await waitUntil(() => !running(held.session.pty.pid));
+    assert.equal(running(held.session.pty.pid), false, `a window held back must exit when ${shutDown ? 'the gateway closes' : 'its device leaves'}`);
+    held.ws.terminate();
+  }
   await waitUntil(() => handles() <= before);
   assert.ok(handles() <= before, 'no closed window may keep its terminal open');
 
@@ -2411,6 +2466,22 @@ function rejectsInvalidResize(wsBase) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// A client that cannot name its face in the URL says it in a first frame, and may have typed
+// before it and after it. All of it arrives, in the order it was sent.
+async function checkHelloOrder(wsBase) {
+  const ws = new WebSocket(`${wsBase}/ws`);
+  let output = '';
+  ws.on('message', (raw) => { output += raw; });
+  await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject));
+  ws.send('said=before\r');
+  ws.send(JSON.stringify({ face: 7, slot: 0 }));
+  ws.send('said="$said-after"\r');
+  ws.send('echo "order:$said:$CODING_CUBE_FACE"\r');
+  await waitUntil(() => output.includes('order:before-after:7'));
+  assert.ok(output.includes('order:before-after:7'), `what was typed around the hello arrives in order; saw:\n${output}`);
+  ws.close();
 }
 
 async function waitUntil(check, ms = 4000) {
