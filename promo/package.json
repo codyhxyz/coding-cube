@@ -3,11 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "site": "node ../site/build.mjs",
     "which": "node which.mjs",
     "one": "node one.mjs",
     "stills": "node stills.mjs",
-    "gta": "uv run gta.py track && node gta.mjs && uv run gta.py film"
+    "gta": "uv run gta.py track && node gta.mjs && uv run gta.py film glass && uv run gta.py film looks"
   },
   "dependencies": { "playwright": "1.58.2" }
 }

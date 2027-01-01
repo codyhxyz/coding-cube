@@ -2,7 +2,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy", "opencv-python-headless"]
 # ///
-"""Puts the cube into the GTA IV trailer. uv run gta.py track [shot ...] | still 520 577 ... | film"""
+"""Puts the cube into the GTA IV trailer. uv run gta.py track [shot ...] | behind frame ... | still looks|glass frame ... | film looks|glass
+There are two cuts of one film: in one the cube changes what it is made of, in the other it is glass all through."""
 import json, sys, subprocess, glob, os
 from multiprocessing import Pool
 import cv2, numpy as np
@@ -74,14 +75,39 @@ def sky(bg, s, g):
     if "solid" in s: hold = np.ones_like(m); [cv2.fillPoly(hold, [np.array(p, np.int32)], 0.0, cv2.LINE_AA) for p in s["solid"]]; m = m * hold
     return m
 
-def cube(f):
-    full = np.zeros((1080, 1920, 4), np.float32); exposures = glob.glob(f"{D}/cube/{f}_*.png")
-    if not exposures: raise RuntimeError(f"frame {f}: no cube renders")
+PAPER = np.float32([0xe0, 0xdc, 0xcf]) / 255
+def cube(f, look):
+    full = np.zeros((1080, 1920, 4), np.float32); exposures = glob.glob(f"{D}/cube/{look}/{f}_*.png")
+    if not exposures: raise RuntimeError(f"frame {f}: no cube renders in {look}")
     for g in exposures:
         x0, y0 = map(int, os.path.basename(g)[:-4].split("_")[2:]); im = cv2.imread(g, cv2.IMREAD_UNCHANGED).astype(np.float32) / 255
         if im.shape[2] == 3: im = np.dstack([im, np.ones(im.shape[:2], np.float32)])
-        im[..., :3] *= im[..., 3:]; im = cv2.resize(im, (im.shape[1] // 2, im.shape[0] // 2), interpolation=cv2.INTER_AREA); full[y0:y0 + im.shape[0], x0:x0 + im.shape[1]] += im / len(exposures)
+        if look == "hairline": a = np.clip((1 - (im[..., :3] / PAPER).min(2)) * 1.12 - .01, 0, 1)[..., None]; im = np.dstack([np.clip(im[..., :3] - PAPER * (1 - a), 0, 1) * (a > 0), a])  # lift the ink off the paper
+        else: im[..., :3] *= im[..., 3:]
+        k = 3 if im.shape[1] == 5760 else 2; im = cv2.resize(im, (im.shape[1] // k, im.shape[0] // k), interpolation=cv2.INTER_AREA); full[y0:y0 + im.shape[0], x0:x0 + im.shape[1]] += im / len(exposures)
     return full[..., :3], full[..., 3]
+
+def fill(x, keep):
+    """Holes take the colour of what is around them."""
+    steps = [(x * keep[..., None], keep)]
+    while min(steps[-1][1].shape) > 4: c, w = steps[-1]; n = (max(1, c.shape[1] // 2), max(1, c.shape[0] // 2)); steps.append((cv2.resize(c, n, interpolation=cv2.INTER_AREA), cv2.resize(w, n, interpolation=cv2.INTER_AREA)))
+    c, w = steps[-1]; out = c / np.maximum(w, 1e-4)[..., None]
+    for c, w in reversed(steps[:-1]): out = c + cv2.resize(out, (c.shape[1], c.shape[0]), interpolation=cv2.INTER_CUBIC) * (1 - w[..., None])
+    return out
+def street(s, f, bg):
+    """The city behind someone using it: out of focus, and turning with the hand."""
+    f0 = s["at"][0]; bg = lens(bg, s["blur"]) * .8; P = np.array(TURN[s["id"]]); d = (P - (P.max(0) + P.min(0)) / 2) * np.minimum(1.25, np.array([62, 120]) / np.maximum(1, np.ptp(P, 0) / 2)); d[:, 0] *= -1
+    if s["id"] == "coaster": d *= 0
+    (dy, dx), v = d[f - f0], np.abs(d[f - f0] - d[max(0, f - f0 - 1)]) * .5; bg = cv2.warpAffine(bg, np.float32([[1.14, 0, dx - 134.4], [0, 1.14, dy - 75.6]]), (1920, 1080)); return cv2.blur(bg, (int(v[1]) + 1, int(v[0]) + 1))
+def load():
+    global TR, TURN
+    if TR is None: TR = json.load(open(D + "/track.json")); TURN = json.load(open(D + "/turn.json"))
+def behind(f):
+    """What the cube stands in front of, for glass to look through. A tower in front of the cube is not behind it."""
+    load(); s = next(s for s in SHOTS if s["at"][0] <= f < s["at"][1]); bg = plate(s, (f - s["at"][0]) / (s["at"][1] - 1 - s["at"][0]))
+    if "c" not in s: bg = street(s, f, bg)
+    elif "sky" in s: bg = fill(bg, 1 - cv2.dilate((sky(bg, s, 1) < .5).astype(np.uint8), np.ones((25, 25), np.uint8)).astype(np.float32))
+    cv2.imwrite(f"{D}/behind/{f}.jpg", np.clip(bg * 255 + .5, 0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 95])
 
 def mips(path):
     x = cv2.imread(path).astype(np.float32) / 255; x *= 1 - .55 * np.clip((x[..., 1:2] - np.maximum(x[..., :1], x[..., 2:])) * 4, 0, 1); x = np.clip(x * 1.5 + .035, 0, 1)  # added lines are a wall of green from a distance
@@ -132,38 +158,37 @@ def windows(img, s, f, t, pos, to, size):
 TEX = None
 
 TR = TURN = None
-def frame(f):
-    global TR, TURN
-    if TR is None: TR = json.load(open(D + "/track.json")); TURN = json.load(open(D + "/turn.json"))
-    s = next((s for s in SHOTS if s["at"][0] <= f < s["at"][1]), None)
+def frame(f, cut):
+    load(); s = next((s for s in SHOTS if s["at"][0] <= f < s["at"][1]), None)
     if s is None: return np.zeros((1080, 1920, 3), np.uint8)
     f0, f1 = s["at"]; u = (f - f0) / (f1 - 1 - f0); t = (f - f0) / FPS; bg = plate(s, u)
     if s.get("empty"):
         x, y, k, g = TR[s["id"]][round(u * (s["b"] - 1 - s["a"]))]; lit = bg / max(g, .05); windows(lit, s, f, t, (x, y, k), None, 0); lit = np.clip(lit, 0, 1) * g
         return finish(1 - (1 - lit) * (1 - np.clip(fat(np.maximum(0, lit - bg - .1), 9) * .8, 0, 1)), f)
-    c, a = cube(f)
+    look = "clear" if cut == "glass" else s.get("look", "graphite")
     if s.get("logo"):
-        # As the trailer does it: on the last swell, 4 s in, the city goes dark everywhere but inside the mark.
-        pts = cv2.findNonZero((a[:835] > .08).astype(np.uint8)); hull = np.zeros((1080, 1920), np.float32)
-        if pts is not None: cv2.fillConvexPoly(hull, cv2.convexHull(pts), 1.0, cv2.LINE_AA)
+        # The city goes dark and the glass keeps the daylight. In the cut that changes, the daylight becomes a lamp.
+        c, a = cube(f, "clear"); burn = step(t, 4.7, 6.2) if look == "lantern" else 0
+        if burn: c2, a2 = cube(f, look); c = c * (1 - burn) + c2 * burn; a = a * (1 - burn) + a2 * burn
+        if look == "clear": c[:835] *= 1 + .22 * step(t, 4.7, 6.2)
         show = step(t, 1.4, 3.0); p = (1 - (1 - min(1, u * 2)) ** 2) * (s["b"] - 1 - s["a"]); i = int(p); T = np.array(TR["logo"]); x, y, k, _ = T[i] + (T[min(i + 1, len(T) - 1)] - T[i]) * (p - i)
-        dark = (1 - .72 * step(t, .2, 3.6)) * (1 - step(t, 4.9, 5.5)); inside = (hull * show)[..., None]  # night falls as the windows leave; the last of the day is in the cube
-        bg = bg * (dark * (1 - inside) + inside) * (1 - .5 * step(t, 3.4, 4.8) * inside); out = bg * (1 - (a * show)[..., None]) + c * show
+        words = np.zeros((1080, 1920), np.float32); words[835:] = a[835:]; on = np.where(words > 0, words, a * show)[..., None]; c = np.where(words[..., None] > 0, c, c * show)
+        glow = fat(c * (words[..., None] == 0), 150); bg = bg * ((1 - .72 * step(t, .2, 3.6)) * (1 - step(t, 4.9, 5.5)) + glow * step(t, 3.4, 5.2) * (.55 + .50 * burn)); out = bg * (1 - on) + c + glow * np.float32([.5, .75, 1]) * .10 * burn  # what light there is comes from the cube
         lit = out.copy(); windows(lit, s, f, t, (x, y, k), (962, 440), 470); lit = 1 - (1 - np.clip(lit, 0, 1)) * (1 - np.clip(fat(np.maximum(0, lit - out - .05), 10) * 1.1, 0, 1))
         return finish(lit, f, step(t, 12.2, 11.1))
+    c, a = cube(f, look)
     if "c" not in s:  # someone using it: in front, with the city out of focus
         if f0 < 502: v = step(t, 0, .3) * (1 if f1 == 502 else step(t, (f1 - f0) / FPS, (f1 - f0) / FPS - .3)); a, c = a * v, c * v
-        bg = lens(bg, s["blur"]) * .8; P = np.array(TURN[s["id"]]); d = (P - (P.max(0) + P.min(0)) / 2) * np.minimum(1.25, np.array([62, 120]) / np.maximum(1, np.ptp(P, 0) / 2)); d[:, 0] *= -1  # the city turns with the hand
-        if s["id"] == "coaster": d *= 0
-        (dy, dx), v = d[f - f0], np.abs(d[f - f0] - d[max(0, f - f0 - 1)]) * .5; bg = cv2.warpAffine(bg, np.float32([[1.14, 0, dx - 134.4], [0, 1.14, dy - 75.6]]), (1920, 1080)); bg = cv2.blur(bg, (int(v[1]) + 1, int(v[0]) + 1))
+        bg = street(s, f, bg)
         if s["id"] == "grate": halo = (fat(a, 120) * step(t, .24, .36))[..., None]; bg = bg * (1 + halo * np.float32([.5, 1.8, .5])) + halo * np.float32([.05, .13, .03])  # all green
         edge = np.clip(fat(1 - a, 9) * 1.6, 0, 1)[..., None] * a[..., None]
-        return finish(bg * (1 - a[..., None]) + c * .97 + fat(bg, 90) * a[..., None] * .03 + edge * fat(bg, 24) * .12, f)
+        if look == "clear": return finish(bg * (1 - a[..., None]) + c, f)
+        return finish(bg * (1 - a[..., None]) + c * .97 + fat(bg, 60)[:, ::-1] * a[..., None] * .09 + edge * fat(bg, 24) * .12, f)
     x, y, k, g = TR[s["id"]][round(u * (s["b"] - 1 - s["a"]))]
     bright = 1 + max((.45 if b in CUTS else .2) * np.exp(-(f - b) / 3) for b in BEATS + [-99] if b <= f)  # the text flares on the beat
-    c = c * bright * g; near = fat(bg, 90); air = near * a[..., None]
-    c = c * (1 - s["haze"]) + air * s["haze"] * 1.0
-    edge = np.clip(fat(1 - a, 9) * 1.6, 0, 1)[..., None] * a[..., None]; c = c + edge * fat(bg, 24) * (.30 if "sky" in s else .16)   # light wraps the edges
+    if look == "graphite": c = c * bright * g
+    near = fat(bg, 90); air = near * a[..., None]; haze = s["haze"] * (0 if look == "hairline" else .5); c = c * (1 - haze) + air * haze
+    edge = np.clip(fat(1 - a, 9) * 1.6, 0, 1)[..., None] * a[..., None]; c = c + edge * fat(bg, 24) * (.16 if look == "graphite" else 0)   # light wraps the edges
     if "sky" in s: 
         m = sky(bg, s, g); near_edge = blur(cv2.dilate(m, np.ones((9, 9), np.uint8)), 1.5) * a
         bg = bg * (1 - near_edge[..., None]) + cv2.erode(bg, np.ones((7, 7), np.uint8)) * near_edge[..., None]  # take the old sky off the buildings' edges
@@ -177,7 +202,8 @@ def frame(f):
 def finish(x, f, fade=1.0):
     n = np.random.default_rng(f).standard_normal((540, 960), np.float32); n = cv2.resize(n, (1920, 1080)) * .007
     x = np.clip(x, 0, 1); return (np.clip((x + n[..., None] * (x > .004)) * fade, 0, 1) * 255 + .5).astype(np.uint8)
-def raw(f): return frame(f).tobytes()
+def raw(job): return frame(*job).tobytes()
+def still(job): return frame(*job)
 
 # The music plays straight to 30.5 s, then joins Niko's last line, then the last swell.
 MIX = ("[1:a]asplit=3[p][q][r];[p]atrim=0:31.05,afade=t=out:st=30.55:d=0.5[a];[q]atrim=39.25:44.10,asetpts=PTS-STARTPTS,afade=t=in:d=0.3,afade=t=out:st=4.6:d=0.25,adelay=30520:all=1[b];"
@@ -189,9 +215,10 @@ if __name__ == "__main__":
             old = json.load(open(D + "/track.json")) if args else {}
             json.dump(old | dict(pool.map(track, [BY[a] for a in args] or [s for s in SHOTS if "c" in s], 1)), open(D + "/track.json", "w"))
         if cmd == "still":
-            for f, im in zip(args, pool.map(frame, map(int, args), 1)): cv2.imwrite(f"{D}/still-{int(f):04d}.png", im)
+            for f, im in zip(args[1:], pool.map(still, [(int(f), args[0]) for f in args[1:]], 1)): cv2.imwrite(f"{D}/still-{args[0]}-{int(f):04d}.png", im)
+        if cmd == "behind": os.makedirs(D + "/behind", exist_ok=True); pool.map(behind, map(int, args), 4)
         if cmd == "film":
             ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "1920x1080", "-r", "30000/1001", "-i", "-", "-i", D + "/trailer.mp4", "-filter_complex", "[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v];" + MIX, "-map", "[v]", "-map", "[m]",
-                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "aac", "-b:a", "256k", "-t", str(J["frames"] / FPS), "-movflags", "+faststart", HERE + "/out/things-will-be-different.mp4"], stdin=subprocess.PIPE)
-            for b in pool.imap(raw, range(J["frames"]), 4): ff.stdin.write(b)
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "aac", "-b:a", "256k", "-t", str(J["frames"] / FPS), "-movflags", "+faststart", f"{HERE}/out/things-will-be-different-{args[0]}.mp4"], stdin=subprocess.PIPE)
+            for b in pool.imap(raw, [(f, args[0]) for f in range(J["frames"])], 4): ff.stdin.write(b)
             ff.stdin.close(); sys.exit(ff.wait())

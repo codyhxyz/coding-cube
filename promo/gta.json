@@ -1,25 +1,25 @@
 {
   "fps": 29.97002997, "frames": 1282,
-  "note": "at = film frames, cut on the music's beat. a, b = the trailer frames behind them. Shots with c put the cube in the city: c = its centre and s = its edge, in 1920x1080 pixels at the middle of the shot, r = [rx, ry] at the start and end, sky = [lo, hi] luma of the sky, which puts the cube behind everything darker, solid = outlines that are never sky, shadow = [x, y, w, h, strength]. Shots without c are someone using it, in gta-use.mjs; blur = how far the city behind is out of focus. empty = no cube yet.",
+  "note": "at = film frames, cut on the music's beat. a, b = the trailer frames behind them. Shots with c put the cube in the city: c = its centre and s = its edge, in 1920x1080 pixels at the middle of the shot, r = [rx, ry] at the start and end, sky = [lo, hi] luma of the sky, which puts the cube behind everything darker, solid = outlines that are never sky, shadow = [x, y, w, h, strength]. Shots without c are someone using it, in gta-use.mjs; blur = how far the city behind is out of focus. empty = no cube yet. look = what the cube is made of in the cut that changes; where there is none it is graphite, and the other cut is all clear.",
   "shots": [
     { "id": "train",     "at": [12, 143],  "a": 12,   "b": 143,  "c": [1130, 290], "s": 410, "r": [[16, 20], [14, 44]], "empty": true },
     { "id": "coaster",   "at": [143, 254], "a": 143,  "b": 254,  "blur": 7 },
     { "id": "brownstone","at": [254, 370], "a": 254,  "b": 370,  "blur": 6 },
     { "id": "terminal",  "at": [370, 502], "a": 370,  "b": 502,  "blur": 4 },
-    { "id": "libertee",  "at": [502, 533], "a": 503,  "b": 530,  "c": [1230, 230], "s": 640, "r": [[20, 10], [18, 48]], "sky": [0.50, 0.60], "solid": [[[0, 0], [896, 0], [822, 590], [700, 1080], [0, 1080]], [[940, 620], [944, 355], [972, 335], [990, 269], [1035, 250], [1100, 264], [1125, 330], [1150, 400], [1176, 540]]], "haze": 0.12 },
+    { "id": "libertee",  "at": [502, 533], "look": "hairline", "a": 503,  "b": 530,  "c": [1230, 230], "s": 640, "r": [[20, 10], [18, 48]], "sky": [0.50, 0.60], "solid": [[[0, 0], [896, 0], [822, 590], [700, 1080], [0, 1080]], [[940, 620], [944, 355], [972, 335], [990, 269], [1035, 250], [1100, 264], [1125, 330], [1150, 400], [1176, 540]]], "haze": 0.12 },
     { "id": "church",    "at": [533, 562], "a": 531,  "b": 561,  "blur": 6 },
-    { "id": "statue",    "at": [562, 592], "a": 562,  "b": 593,  "c": [960, 470],  "s": 640, "r": [[16, 14], [14, 50]], "sky": [0.52, 0.64], "haze": 0.14 },
+    { "id": "statue",    "at": [562, 592], "look": "hairline", "a": 562,  "b": 593,  "c": [960, 470],  "s": 640, "r": [[16, 14], [14, 50]], "sky": [0.52, 0.64], "haze": 0.14 },
     { "id": "chrysler",  "at": [592, 621], "a": 626,  "b": 655,  "blur": 6 },
-    { "id": "empire",    "at": [621, 652], "a": 593,  "b": 626,  "c": [980, 460],  "s": 640, "r": [[16, 76], [14, 38]], "sky": [0.46, 0.56], "open": 21, "haze": 0.14 },
+    { "id": "empire",    "at": [621, 652], "look": "clear", "a": 593,  "b": 626,  "c": [980, 460],  "s": 640, "r": [[16, 76], [14, 38]], "sky": [0.46, 0.56], "open": 21, "haze": 0.14 },
     { "id": "flatiron",  "at": [652, 682], "a": 656,  "b": 683,  "blur": 6 },
     { "id": "ticker",    "at": [682, 711], "a": 683,  "b": 714,  "blur": 5 },
-    { "id": "square-up", "at": [711, 742], "a": 742,  "b": 770,  "c": [720, 330],  "s": 600, "r": [[18, 12], [16, 46]], "sky": [0.45, 0.55], "solid": [[[436, 402], [548, 410], [530, 560], [420, 960], [360, 1080], [0, 1080], [0, 900], [40, 870], [160, 640], [295, 665], [335, 690], [425, 440]]], "haze": 0.12 },
+    { "id": "square-up", "at": [711, 742], "look": "clear", "a": 742,  "b": 770,  "c": [720, 330],  "s": 600, "r": [[18, 12], [16, 46]], "sky": [0.45, 0.55], "solid": [[[436, 402], [548, 410], [530, 560], [420, 960], [360, 1080], [0, 1080], [0, 900], [40, 870], [160, 640], [295, 665], [335, 690], [425, 440]]], "haze": 0.12 },
     { "id": "getalife",  "at": [742, 771], "a": 714,  "b": 741,  "blur": 4 },
-    { "id": "dome",      "at": [771, 802], "a": 771,  "b": 802,  "c": [890, 410],  "s": 470, "r": [[84, 10], [80, 62]], "haze": 0.05 },
+    { "id": "dome",      "at": [771, 802], "look": "clear", "a": 771,  "b": 802,  "c": [890, 410],  "s": 470, "r": [[84, 10], [80, 62]], "haze": 0.05 },
     { "id": "railyard",  "at": [802, 832], "a": 802,  "b": 828,  "blur": 4 },
     { "id": "square",    "at": [832, 862], "a": 828,  "b": 860,  "blur": 5 },
     { "id": "crowd",     "at": [862, 891], "a": 862,  "b": 889,  "blur": 5 },
     { "id": "grate",     "at": [891, 913], "a": 889,  "b": 914,  "blur": 3 },
-    { "id": "logo",      "at": [913, 1282], "a": 1351, "b": 1405, "c": [962, 440], "logo": true }
+    { "id": "logo",      "at": [913, 1282], "a": 1351, "b": 1405, "c": [962, 440], "logo": true, "look": "lantern" }
   ]
 }

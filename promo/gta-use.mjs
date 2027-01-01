@@ -30,11 +30,11 @@ const USE = {
   // Without looking.
   grate:      { from: [-13, 7], s: 740, clock: [[0, 37.9], [0.22, 38.5], [0.27, 39.0], [0.75, 40]], acts: [{ drag: [0, PULSE * 0.7, 0, 225, 1130, 380] }] },
 };
-export function use(id, t) {
+export function use(id, t, look) {
   const U = USE[id];
   if (U.pile) { // hunting: one click after another
     const v = track(U.cams.map(([at, [rx, ry, s, x, y]]) => [at, { rx, ry, s, x, y }]))(t), i = U.clicks.findLastIndex(([at]) => t >= at), a = U.clicks[i] ?? [0, 960, 640], b = U.clicks[i + 1] ?? a, k = ease((t - (b[0] - 0.26)) / 0.24);
-    return { cam: v, focus: null, hand: t < 1.6 ? { x: mix(a[1], b[1], k), y: mix(a[2], b[2], k), down: i >= 0 && t < a[0] + 0.1 } : null, rec: 1.0, extra: pile(t, U.pile) };
+    return { cam: v, focus: null, hand: t < 1.6 ? { x: mix(a[1], b[1], k), y: mix(a[2], b[2], k), down: i >= 0 && t < a[0] + 0.1 } : null, rec: 1.0, extra: pile(t, { ...U.pile, look }) };
   }
   let [rx, ry] = U.from, s = U.s, x = 0, y = 15, focus = null, hand = null;
   for (const [i, a] of U.acts.entries()) {
