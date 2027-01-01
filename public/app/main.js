@@ -432,6 +432,8 @@ async function connectHost({ requested = false } = {}) {
   // always takes effect and a slow probe never reports on the wrong computer.
   const attempt = ++connectAttempt;
   const wasConnected = connectionState === 'connected';
+  // First, because a newer attempt nobody asked for can replace this one.
+  if (requested) fleet.retryNow();
   try {
     // The cloud's origin is a local minter, not a machine with a gateway on it, so the
     // loopback affordances below are about "this computer" specifically.
@@ -513,7 +515,6 @@ async function connectHost({ requested = false } = {}) {
     if (!cloud) await startup.decide(activeHost());
     if (attempt !== connectAttempt) return;
     fleet.attach();
-    if (requested) fleet.retryNow();
   } catch (error) {
     if (attempt !== connectAttempt) return;
     setConnectionState(wasConnected ? 'lost' : 'unpaired');
@@ -766,7 +767,6 @@ function hostRow(host, now) {
         return;
       }
       clearCancel();
-      fleet.retryNow();
       connectHost({ requested: true });
     });
     item.append(act);

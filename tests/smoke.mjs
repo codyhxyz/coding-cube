@@ -1977,7 +1977,7 @@ function checkTwoInputSpace() {
     space.dragInput({ type: 'end', id: 'hand-right', time: 50 });
     assert.equal(space.drag, null);
 
-    for (const [tilt, turned, what] of [[195, -2.8, 'upside down, a drag should still pull the side facing you along'], [270, 2.8, 'a cap seen square on should turn the same way whichever way round it was reached']]) {
+    for (const [tilt, turned, what] of [[195, -2.8, 'upside down, a drag should still pull the side facing you along'], [-96, 2.8, 'dragging away from the Crown should follow the hand'], [270, 2.8, 'a cap should turn the same way whichever way round it was reached']]) {
       space.rotation = { x: tilt, y: 0 };
       space.dragInput({ type: 'start', id: 'hand-left', x: 0, y: 0, time: 60 });
       space.dragInput({ type: 'move', id: 'hand-left', x: 10, y: 0, time: 62 });

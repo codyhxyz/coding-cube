@@ -33,7 +33,7 @@ export class TerminalFleet {
   attach() {
     this.attached = true;
     for (const entry of this.entries.values()) {
-      if (!entry.ws && !entry.commands.retry && isPageActive()) this.#connect(entry);
+      if (!entry.ws && !entry.held && isPageActive()) this.#connect(entry);
     }
   }
 
@@ -51,6 +51,7 @@ export class TerminalFleet {
     for (const entry of this.entries.values()) {
       const ws = entry.ws;
       entry.ws = null;
+      entry.held = false;
       delete entry.commands.retry;
       ws?.close();
       this.#openLocalShell(entry);
@@ -109,7 +110,7 @@ export class TerminalFleet {
       } catch (error) {
         console.warn(`WebGL renderer unavailable for ${facet.name}; using xterm fallback`, error);
       }
-      const entry = { facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null, commands: { ...this.commands } };
+      const entry = { facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null, held: false, commands: { ...this.commands } };
       this.entries.set(facet.face, entry);
       this.resizeObserver.observe(host);
       if (this.attached && isPageActive()) this.#connect(entry);
@@ -177,7 +178,7 @@ export class TerminalFleet {
   setWindowActive(active) {
     for (const entry of this.entries.values()) {
       entry.term.options.cursorBlink = active;
-      if (this.attached && active && !entry.ws && !entry.commands.retry) this.#connect(entry);
+      if (this.attached && active && !entry.ws && !entry.held) this.#connect(entry);
     }
   }
 
@@ -222,6 +223,7 @@ export class TerminalFleet {
     let attach;
     let counted = false;
     entry.ws = ws;
+    entry.held = false;
     delete entry.commands.retry;
 
     ws.addEventListener('open', () => {
@@ -258,12 +260,13 @@ export class TerminalFleet {
       // wrote it across the line being typed, once a second.
       this.#openLocalShell(entry);
       if (event.code === 1011) {
-        // Trying again can type into whatever Herdr has on screen, so it waits to be asked:
-        // a face with this command is left alone when the page comes back into view.
+        // Trying a gateway again can type into whatever Herdr has on screen, so it waits to be
+        // asked. Coming back to the page is how a cloud face recovers.
+        entry.held = Boolean(this.transport.holdsRefusedFaces);
         entry.commands.retry = () => this.#connect(entry);
         const message = /AWS login required/i.test(event.reason)
           ? 'AWS login required. Run `aws login`, then type retry here.'
-          : `${event.reason || 'This terminal did not open'}. Type retry to try again.`;
+          : `${event.reason || 'This terminal closed'}. Type retry to try again.`;
         entry.shell.println(`\x1b[31m${message}\x1b[0m`);
         entry.shell.reprompt();
         return;
@@ -278,7 +281,7 @@ export class TerminalFleet {
       entry.shell.println(`\x1b[33mchannel closed${why}; retrying in ${Math.ceil(delay / 1000)}s…\x1b[0m`);
       entry.shell.reprompt();
       setTimeout(() => {
-        if (this.attached && isPageActive() && !entry.ws && !entry.commands.retry) this.#connect(entry);
+        if (this.attached && isPageActive() && !entry.ws && !entry.held) this.#connect(entry);
       }, delay);
     });
   }

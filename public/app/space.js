@@ -404,9 +404,10 @@ function inputPair(a, b) {
 
 // The cube spins about its own upright axis, so upside down the side facing you would turn
 // against the hand. A drag keeps the answer it started with: changing it as the cube tips
-// over would reverse the spin under a moving hand. A cap seen square on counts as upright.
+// over would reverse the spin under a moving hand. A cap counts as upright,
+// and the Crown is looked at from six degrees past vertical.
 function sideways(tilt) {
-  return Math.cos(tilt * Math.PI / 180) < -1e-9 ? -1 : 1;
+  return Math.cos(tilt * Math.PI / 180) < -0.2 ? -1 : 1;
 }
 
 function nearestTurn(angle, current) {
