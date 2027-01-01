@@ -26,7 +26,7 @@ async function main() {
   const { StringDecoder } = await import('node:string_decoder');
   const pty = createRequire(`${ROOT}/package.json`)('node-pty');
   const { HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow, windowSize } = await import(`${ROOT}/src/server/herdr-window.js`);
-  const { DEFAULT_WORKSPACE, locateFace, readHerdrSnapshot } = await import(`${ROOT}/src/server/herdr-state.js`);
+  const { DEFAULT_WORKSPACE, locateFace, readHerdrSnapshot, stillLocated } = await import(`${ROOT}/src/server/herdr-state.js`);
 
   const workspace = process.env.CODING_CUBE_WORKSPACE || DEFAULT_WORKSPACE;
   const home = locateFace(await readHerdrSnapshot(HERDR), workspace, face - 1);
@@ -47,14 +47,15 @@ async function main() {
   const input = new StringDecoder('utf8');
   child.onData((data) => process.stdout.write(data));
   let steer = null;
-  const fit = (fewer = 0) => {
-    const next = fewer ? size() : windowSize(steer, size());
+  const resize = (next) => {
     try {
-      child.resize(next.cols, next.rows - fewer);
+      child.resize(next.cols, next.rows);
     } catch {
       // The client is already gone; onExit is about to end this process.
     }
   };
+
+  const fit = () => resize(windowSize(steer, size()));
 
   // Holds what is typed until the window is on its tab.
   steer = steerWindow(face - 1, {
@@ -64,8 +65,14 @@ async function main() {
       return () => subscription.dispose();
     },
     write: (text) => child.write(text),
-    shrink: () => fit(1),
-    onDone: () => fit(),
+    // Smaller than it really is, which need not be the size the terminal has by now.
+    shrink: () => {
+      const rows = child.rows - 1;
+      resize({ cols: child.cols, rows });
+      return rows;
+    },
+    confirm: async () => stillLocated(await readHerdrSnapshot(HERDR), home),
+    onDone: fit,
     // Ends the shell, and the browser opens another.
     onGiveUp: () => child.kill(),
   });
