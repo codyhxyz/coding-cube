@@ -67,6 +67,7 @@ import {
   listHerdrTabs,
   locateFace,
   locateTab,
+  stillLocated,
   watchHerdrState,
 } from '../src/server/herdr-state.js';
 import { HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow } from '../src/server/herdr-window.js';
@@ -1157,7 +1158,7 @@ async function checkFaceCount() {
 // pane the window opened on, which can be a working agent. So every key waits for the
 // answer to the one before, and silence means nothing more is typed.
 async function checkSteering() {
-  const steer = (keys) => {
+  const steer = (keys, still = true) => {
     const typed = [];
     const events = [];
     let say;
@@ -1167,7 +1168,11 @@ async function checkSteering() {
         return () => { say = () => {}; };
       },
       write: (key) => typed.push(key),
-      shrink: () => events.push('shrink'),
+      shrink: () => {
+        events.push('shrink');
+        return 23;
+      },
+      confirm: async () => still,
       onDone: () => events.push('done'),
       onGiveUp: (why, again) => events.push(`${why}; again: ${again}`),
       keys,
@@ -1217,16 +1222,68 @@ async function checkSteering() {
   assert.deepEqual(window.typed, [], 'the tab it came from can be drawn once more before it moves');
   window.say('\x1b[?2004h\x1b[?2026h');
   assert.deepEqual(window.typed, [], 'nor is it there before the whole frame is');
-  window.say('its own tab\x1b[?2026l');
+  window.say('\x1b[24;1Hthe tab it came from, at an earlier size\x1b[?2026l');
+  await sleep(20);
+  assert.deepEqual(window.typed, [], 'nor does an answer to an earlier size count');
+  window.say('\x1b[?2004h\x1b[?2026h\x1b[23;1Hits own tab\x1b[?2026l');
+  await waitUntil(() => window.events.length === 2);
   assert.deepEqual(window.events, ['shrink', 'done']);
-  assert.deepEqual(window.typed, ['first ', '\x1b[<35;12;4M', 'second'], 'everything arrives, once, in order');
+  assert.deepEqual(window.typed.filter(Boolean), ['first ', 'second'], 'what was typed arrives, once, in order, and the mouse does not');
   window.control.input('third');
   assert.equal(window.typed.at(-1), 'third', 'and from then on goes straight through');
+
+  // Herdr's own dialogs, its welcome above all, take every key. They are in the middle of the
+  // whole window; a box in the middle of a pane is somebody's program.
+  const box = (left, top, width, height) => [
+    `\x1b[${top};${left}H┌${'─'.repeat(width - 2)}┐`,
+    ...Array.from({ length: height - 2 }, (_, row) => `\x1b[${top + 1 + row};${left}H│${' '.repeat(width - 2)}│`),
+    `\x1b[${top + height - 1};${left}H└${'─'.repeat(width - 2)}┘`,
+  ].join('');
+  const blank = Array.from({ length: 24 }, (_, row) => `\x1b[${row + 1};1H${' '.repeat(80)}`).join('');
+  const welcome = steer(keys);
+  welcome.say(`\x1b[?2004h${frame(blank + box(11, 5, 60, 16))}`);
+  await waitUntil(() => welcome.typed.length === 1);
+  await waitUntil(() => !welcome.control.busy);
+  assert.equal(welcome.control.busy, false, 'the person at the welcome can also turn their phone');
+  welcome.control.input('ls');
+  welcome.control.input('\r');
+  welcome.control.input('\x1b[<0;12;19M');
+  assert.deepEqual(welcome.typed, ['\x02', '\r', '\x1b[<0;12;19M'], 'a dialog gets the keys that work it, and no text');
+  welcome.say(frame(blank + box(6, 3, 70, 20)));
+  await sleep(100);
+  assert.equal(welcome.typed.length, 3, 'one dialog can follow another');
+  welcome.say(frame(blank));
+  await waitUntil(() => welcome.typed.length === 4);
+  assert.equal(welcome.typed[3], '\x02', 'the way home goes on once they are gone');
+  welcome.control.stop();
+
+  const program = steer(keys);
+  program.say(`\x1b[?2004h${frame(blank + box(28, 3, 50, 20))}`);
+  await waitUntil(() => program.typed.length === 1);
+  await sleep(600);
+  program.control.input('\r');
+  assert.deepEqual(program.typed, ['\x02'], 'a program in a box is not a dialog, and is not typed into');
+  program.control.input('x'.repeat(1024 * 1024));
+  assert.deepEqual(program.events, ['Herdr did not open before too much was typed; again: true'], 'what is held has a limit, at any point');
+
+  // The picker lost its row on the way, and Enter went to the one that moved up.
+  const moved = steer(keys, false);
+  moved.control.input('held');
+  moved.say('\x1b[?2026h');
+  await waitUntil(() => moved.typed.length === 1);
+  moved.say('\x1b[>31u');
+  await waitUntil(() => moved.typed.length === 2);
+  moved.say('\x1b[2;5H Go to ─');
+  await waitUntil(() => moved.typed.at(-1) === '\r');
+  moved.say(frame('\x1b[2;5Hsomebody else\'s'));
+  moved.say(`\x1b[?2004h${frame('\x1b[23;1Hsomebody else\'s tab')}`);
+  await waitUntil(() => moved.events.length === 2);
+  assert.deepEqual(moved.events, ['shrink', 'Herdr did not keep its tab where it was; again: true']);
+  assert.ok(!moved.typed.includes('held'), 'the wrong tab is not typed into');
 
   const silent = steer(keys);
   silent.control.input('held');
   silent.control.input('x'.repeat(1024 * 1024));
-  assert.deepEqual(silent.events, ['Herdr did not open before too much was typed; again: true'], 'what is held has a limit');
   silent.control.input('late');
   const stopped = steer(keys);
   stopped.control.input('held');
@@ -1263,6 +1320,11 @@ function checkStartup() {
   envelope.result.snapshot.tabs.reverse();
   assert.deepEqual(locateTab(envelope, 'w1:t1'), { paneId: 'w1:p1', above: 1 }, 'a tab moved below one sharing its id prefix is a row further down');
   assert.equal(locateTab(envelope, 'w9:t9'), null, 'a closed tab has no location');
+  const before = locateTab(envelope, 'w1:t1');
+  assert.equal(stillLocated(envelope, before), true);
+  const without = (id) => ({ result: { snapshot: { ...envelope.result.snapshot, panes: envelope.result.snapshot.panes.filter(({ pane_id }) => pane_id !== id) } } });
+  assert.equal(stillLocated(without('w1:p1'), before), false, 'a pane that closed is no longer there, though a longer id still matches its own');
+  assert.equal(stillLocated(without('w1:p12'), before), false, 'nor is it where it was once the row above it has closed');
   const faces9 = structuredClone(envelope);
   const [decoy, face1] = faces9.result.snapshot.tabs.filter(({ tab_id }) => tab_id === 'w1:t1' || tab_id === 'w2:t1');
   for (const face of [decoy, face1]) face.label = 'Face 1';
@@ -1654,7 +1716,8 @@ async function checkHerdrStateEndpoint() {
     // Answers keys the way a real client does, and echoes whatever it was sent up to Enter.
     const windowPath = path.join(directory, 'window.mjs');
     await writeFile(windowPath, `
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
+rmSync(process.env.CODING_CUBE_TEST_HERDR_STATE + '.stopped', { force: true });
 process.stdin.setRawMode(true);
 process.stdout.write('window:' + (process.env.HERDR_ENV ?? 'clean') + '\\x1b[?1049h\\x1b[?2026h');
 process.stdout.on('resize', () => process.stdout.write('\\x1b[?2004h\\x1b[?2026hpaint:' + process.stdout.rows + ' ' + process.stdout.columns + '\\n\\x1b[?2026l'));
@@ -1682,6 +1745,7 @@ if [ "$1:$2:$3:$4" = "--session:default:status:server" ]; then
   printf 'status: running\\nsocket: %s\\n' "$CODING_CUBE_TEST_HERDR_SOCKET"
 elif [ "$1:$2:$3:$4" = "--session:default:api:snapshot" ]; then
   if [ -e "$CODING_CUBE_TEST_HERDR_STATE.slow" ]; then sleep 0.7; fi
+  if [ -e "$CODING_CUBE_TEST_HERDR_STATE.stopped" ]; then echo '{"error":{"code":"server_not_running"}}' >&2; exit 1; fi
   cat "$CODING_CUBE_TEST_HERDR_STATE"
 elif [ "$#" = 2 ] && [ "$1:$2" = "--session:default" ]; then
   exec ${JSON.stringify(process.execPath)} ${JSON.stringify(windowPath)}
@@ -1744,12 +1808,27 @@ fi
     await turned.waitFor('echo:^Bg/w9:p5:size:24 80');
     await turned.waitFor('paint:20 70');
     turned.close();
+    // The page asks for a row less and back just after it opens. When only the first of those
+    // is in time, the window is already a row smaller than its device, and has to be made
+    // smaller still before Herdr has anything to answer.
+    const nudged = await openPty(wsBase, 4, 0);
+    nudged.input(sizeFrame(80, 23));
+    await waitUntil(() => runtime.terminalGrid.sessions.get('4.0')?.steer.busy);
+    nudged.input(sizeFrame(80, 24));
+    nudged.input('nudged\r');
+    await nudged.waitFor('echo:^Bg/w9:p5:size:23 80');
+    await nudged.waitFor('paint:22 80');
+    await nudged.waitFor('echo:nudged:');
+    await nudged.waitFor('paint:24 80');
+    nudged.close();
 
     await checkClosedWindows(wsBase, runtime.terminalGrid);
     await checkLostWindows(wsBase, statePath);
     await checkCloudWindow(executable);
 
     // The startup window's half: the tabs on offer, and a face opened on one of them.
+    // With no Herdr running, asking for them is what starts it.
+    await writeFile(`${statePath}.stopped`, '');
     const offered = (await (await fetch(`${httpBase}/api/herdr/tabs`)).json()).tabs;
     assert.equal(offered.length, 6, 'the page is offered the tabs of the session');
     const chosen = await openPty(wsBase, 0, 0, '&tab=w9%3At5');
@@ -2216,8 +2295,12 @@ async function checkCloudWindow(herdr) {
   window.onData((chunk) => { output += chunk; });
   await waitUntil(() => output.includes('window:clean'));
   window.write('too soon\r');
+  // As above: a row less in time, and the way back not.
+  window.resize(80, 23);
+  await waitUntil(() => output.includes('Go to'));
+  window.resize(80, 24);
   await waitUntil(() => output.includes('echo:too soon:'));
-  assert.match(output, /echo:\^Bg\/w9:p2:size:24 80[^]*paint:23 80[^]*echo:too soon:/, 'what is typed early waits for the tab');
+  assert.match(output, /echo:\^Bg\/w9:p2:size:23 80[^]*paint:22 80[^]*echo:too soon:/, 'what is typed early waits for the tab');
   await waitUntil(() => output.includes('paint:24 80'));
   assert.match(output, /paint:24 80/, 'and the window gets its size back');
   const exited = new Promise((resolve) => window.onExit(resolve));

@@ -1,7 +1,7 @@
 import os from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import pty from 'node-pty';
-import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isHerdrStopped, isMissingCubeWorkspace, listHerdrTabs, locateFace, locateTab, MAX_FACE_COUNT, readHerdrSnapshot, readHerdrState } from './herdr-state.js';
+import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isHerdrStopped, isMissingCubeWorkspace, listHerdrTabs, locateFace, locateTab, MAX_FACE_COUNT, readHerdrSnapshot, readHerdrState, stillLocated } from './herdr-state.js';
 import { HERDR_JOIN, HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow } from './herdr-window.js';
 import { PLAIN_SHELL } from '../../public/app/herdr.js';
 import { chooseShell, repairDarwinPtyHelper, resolveExecutable } from './shell.js';
@@ -49,7 +49,7 @@ export class TerminalGrid {
 
   // What the startup window offers, or null when the faces here are ordinary shells.
   async openTabs() {
-    return this.herdr ? listHerdrTabs(await readHerdrSnapshot(this.herdr), this.workspace) : null;
+    return this.herdr ? listHerdrTabs(await this.#snapshot(), this.workspace) : null;
   }
 
   // Makes sure every face has a home tab to open on. The Face N tabs are only where each
@@ -100,8 +100,8 @@ export class TerminalGrid {
     this.preparedAt = Date.now();
   }
 
-  // The keys that take a new window to its tab: the one it was asked for, or else the
-  // face's own Face N tab, which this makes if it has to. Only that second case ever
+  // Where a new window has to go: the tab it was asked for, or else the face's
+  // own Face N tab, which this makes if it has to. Only that second case ever
   // creates anything, so a cube opened on existing tabs leaves Herdr as it found it.
   //
   // Null for an ordinary shell. Throws when there is no such tab: a window opened anyway
@@ -118,7 +118,7 @@ export class TerminalGrid {
       target = await locate();
     }
     if (!target) throw new Error(tab ? 'that Herdr tab is closed' : `Herdr has no Face ${face + 1} tab`);
-    return steerToPane(target);
+    return target;
   }
 
   // A Herdr client starts the server when there is none, and that is how it comes up on a
@@ -161,9 +161,9 @@ export class TerminalGrid {
       if (session) this.#receive(session, ws, raw, isBinary);
       else early.push([raw, isBinary]);
     });
-    let keys;
+    let target;
     try {
-      keys = await this.#aim(face, tab);
+      target = await this.#aim(face, tab);
     } catch (error) {
       console.error(`face ${face + 1} closed before it reached its tab, and what was typed into it is dropped: ${error.message}`);
       ws.close(NOT_READY, tab ? 'its Herdr tab is closed' : 'Herdr is not ready');
@@ -173,7 +173,7 @@ export class TerminalGrid {
     // listener that will never run: the PTY leaks, and in AgentCore the phantom client keeps
     // /ping reporting a human at the keyboard.
     if (ws.readyState !== ws.OPEN) return null;
-    session = this.#getSession(face, slot, tab, keys);
+    session = this.#getSession(face, slot, tab, target);
     const joining = session.clients.size > 0;
     session.clients.add(ws);
     ws.on('close', () => {
@@ -244,12 +244,24 @@ export class TerminalGrid {
     this.#fit(session);
   }
 
-  // The size its devices asked for, or that many rows fewer. node-pty resizes by descriptor
-  // number, and a closed one is soon another face's.
-  #fit(session, fewer = 0) {
+  // The size its devices asked for.
+  #fit(session) {
+    this.#resize(session, session.size);
+  }
+
+  // One row smaller than it really is. The size asked for can be newer than that, and a row
+  // less than it can be no change at all, which Herdr does not answer.
+  #shrink(session) {
+    const rows = session.pty.rows - 1;
+    this.#resize(session, { cols: session.pty.cols, rows });
+    return rows;
+  }
+
+  // node-pty resizes by descriptor number, and a closed one is soon another face's.
+  #resize(session, { cols, rows }) {
     if (!session.open) return;
     try {
-      session.pty.resize(session.size.cols, session.size.rows - fewer);
+      session.pty.resize(cols, rows);
     } catch {
       // The client is already gone; onExit is about to close this session.
     }
@@ -264,7 +276,7 @@ export class TerminalGrid {
   #redraw(session) {
     if (session.redraw || session.steer?.pending) return;
     session.redraw = true;
-    this.#fit(session, 1);
+    this.#shrink(session);
     setTimeout(() => {
       session.redraw = false;
       this.#fit(session);
@@ -296,7 +308,7 @@ export class TerminalGrid {
 
   // The tab is part of which session this is: two browsers that put different tabs on the
   // same face are looking at two windows, and must not end up typing into one.
-  #getSession(face, slot, tab, keys) {
+  #getSession(face, slot, tab, target) {
     const id = tab ? `${face}.${slot}.${tab}` : `${face}.${slot}`;
     const existing = this.sessions.get(id);
     if (existing) return existing;
@@ -337,15 +349,16 @@ export class TerminalGrid {
     // Not onExit, which can come well after the descriptor is closed.
     term.on('close', () => { session.open = false; });
 
-    if (keys) {
+    if (target) {
       session.steer = steerWindow(face, {
-        keys,
+        keys: steerToPane(target),
         onData: (listener) => {
           const subscription = term.onData(listener);
           return () => subscription.dispose();
         },
         write: (text) => term.write(text),
-        shrink: () => this.#fit(session, 1),
+        shrink: () => this.#shrink(session),
+        confirm: async () => stillLocated(await readHerdrSnapshot(this.herdr), target),
         onDone: () => this.#fit(session),
         onGiveUp: (why, again) => {
           // Herdr turned line wrapping off, and the page is about to print why on one line.
