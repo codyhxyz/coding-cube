@@ -41,7 +41,7 @@ cd "${CODING_CUBE_WORKDIR:-/mnt/workspace/work}" 2>/dev/null || cd "$HOME" 2>/de
 
 # The face is a whole herdr window that opens on its Face N tab, so that tab has to
 # exist first. cube-wait-face returns once the gateway reports it; the id it prints is
-# not needed any more, because the window finds its tab by name.
+# not needed any more, because the window looks its tab up itself.
 /usr/local/bin/cube-wait-face "$FACE" >/dev/null
 
 # exec so leaving the window ends the shell, matching the 1012 "shell exited"
