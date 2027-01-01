@@ -47,9 +47,16 @@ export class TerminalGrid {
     this.sessions = new Map();
   }
 
-  // What the startup window offers, or null when the faces here are ordinary shells.
+  // What the startup window offers, or null when the faces here are ordinary shells. Only
+  // opening a face starts Herdr, so while it is stopped there is nothing to offer.
   async openTabs() {
-    return this.herdr ? listHerdrTabs(await this.#snapshot(), this.workspace) : null;
+    if (!this.herdr) return null;
+    try {
+      return listHerdrTabs(await readHerdrSnapshot(this.herdr), this.workspace);
+    } catch (error) {
+      if (isHerdrStopped(error)) return [];
+      throw error;
+    }
   }
 
   // Makes sure every face has a home tab to open on. The Face N tabs are only where each
