@@ -3,10 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b0e12" />
+    <meta name="theme-color" content="#1c1c1c" />
     <meta name="description" content="Terminals on the faces of a cube you can turn. Try it in your browser, or attach a computer you own." />
     <title>Coding Cube: every terminal has a place</title>
-    <link rel="preload" href="/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin />
+    <script>
+      // Before the first paint, or a light page would open on a dark one. What you chose, or
+      // whatever suits the computer; ?look= shows one without choosing it.
+      (() => {
+        const looks = ['hairline', 'graphite', 'lantern', 'clear'];
+        let chosen = null;
+        try { chosen = localStorage.getItem('coding-cube.look'); } catch {}
+        document.documentElement.dataset.look = [new URLSearchParams(location.search).get('look'), chosen].find((each) => looks.includes(each))
+          ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'graphite' : 'hairline');
+      })();
+    </script>
     <link rel="stylesheet" href="/vendor/xterm.css" />
     <link rel="stylesheet" href="/styles.css" />
     <link rel="icon" href="/icons/icon.svg?v=2" type="image/svg+xml" />
@@ -27,7 +37,7 @@
     <meta name="twitter:image" content="https://codingcube.codyh.xyz/og.png?v=2" />
   </head>
   <body>
-    <canvas class="shader-field" id="shader-field" aria-hidden="true"></canvas>
+    <canvas class="room" id="room" aria-hidden="true"></canvas>
 
     <main class="viewport" id="viewport" aria-label="Rotatable terminal cube">
       <p class="sr-only" id="cube-instructions">Drag to rotate, pinch or use the mouse wheel to zoom, and select a face to focus it. Tap away from the cube, or press Shift+Escape, to release it.</p>
@@ -36,6 +46,8 @@
            gets, and terminal-N ids are what TerminalFleet.start() looks for. -->
       <section class="rig" id="rig" aria-describedby="cube-instructions"></section>
     </main>
+
+    <canvas class="lines" id="lines" aria-hidden="true"></canvas>
 
     <header class="topbar">
       <a class="brand" href="/">Coding Cube</a>
@@ -124,13 +136,13 @@
         <h2 id="settings-title">Settings</h2>
         <button class="quiet" type="button" popovertarget="settings-panel" popovertargetaction="hide">Close</button>
       </header>
+      <div class="looks" role="group" aria-labelledby="look-label">
+        <span id="look-label">Look</span>
+        <div id="look-choices"></div>
+      </div>
       <label class="range" for="face-count">
         <span>Faces</span><output id="face-count-value" for="face-count">6</output>
         <input id="face-count" type="range" min="6" max="10" step="1" value="6" />
-      </label>
-      <label class="range" for="face-opacity">
-        <span>Opacity</span><output id="face-opacity-value" for="face-opacity">100%</output>
-        <input id="face-opacity" type="range" min="0.2" max="1" step="0.05" value="1" />
       </label>
       <label class="toggle" for="zero-gravity">
         <span>Drift<small>The cube keeps turning after you let go.</small></span>

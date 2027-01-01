@@ -25,6 +25,7 @@ const contentTypes = new Map([
   ['.task', 'application/octet-stream'],
   ['.svg', 'image/svg+xml; charset=utf-8'],
   ['.png', 'image/png'],
+  ['.webp', 'image/webp'],
   ['.ico', 'image/x-icon'],
   ['.txt', 'text/plain; charset=utf-8'],
   ['.sh', 'text/x-shellscript; charset=utf-8'],

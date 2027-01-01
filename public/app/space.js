@@ -15,8 +15,12 @@ const DRAG_SENSITIVITY = 0.28;
 // the 1.08 the cube has always focused at.
 const FOCUS_ZOOM = 1.08;
 const DRAG_SAMPLE_TIMEOUT_MS = 80;
-const MIN_ZOOM = 0.72;
+const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 1.42;
+// How the cube stands when nobody is reading it: from above and to one side, three faces in view.
+const REST = { x: -22, y: 34 };
+const REST_ZOOM = 0.8;
+const GLIDE_MS = 420;
 
 export function integrateDamped(position, velocity, seconds, damping = DAMPING) {
   const decay = Math.exp(-damping * seconds);
@@ -54,15 +58,19 @@ export class SpaceController {
     this.onFocus = onFocus || (() => {});
     this.onMove = onMove || (() => {});
     this.onRelease = onRelease || (() => {});
-    this.rotation = { x: -22, y: 34 };
+    this.rotation = { ...REST };
     this.velocity = { x: 3.6, y: 4.8 };
     this.inertia = false;
-    this.zoom = 1;
+    this.zoom = REST_ZOOM;
+    // What is on screen, which is on its way to rotation and zoom while the cube glides.
+    this.shown = { ...this.rotation, zoom: this.zoom };
+    this.glide = 0;
     this.focused = null;
     this.drag = null;
     this.frame = 0;
     this.settleSeconds = SETTLE_SECONDS;
-    this.zeroGravity = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.zeroGravity = !this.still;
     this.windowActive = isPageActive();
     this.lastTick = Date.now();
     this.settleAt = this.lastTick + this.settleSeconds * 1000;
@@ -85,7 +93,7 @@ export class SpaceController {
       if (event.key !== 'Escape' || !event.shiftKey || this.focused === null) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      this.release();
+      this.leave();
     }, true);
 
     if (!this.zeroGravity) this.velocity = { x: 0, y: 0 };
@@ -152,6 +160,18 @@ export class SpaceController {
     this.onRelease();
   }
 
+  // Lets go of a face and steps back from it. Square on, one face is all there is to see.
+  leave() {
+    const facet = FACETS.find((item) => item.face === this.focused);
+    if (!facet) return;
+    this.release();
+    const x = facet.cap ? Math.sign(facet.view.x) * 52 : REST.x;
+    const y = (facet.cap ? 0 : facet.view.y) + REST.y;
+    this.rotation = { x: nearestTurn(x, this.rotation.x), y: nearestTurn(y, this.rotation.y) };
+    this.zoom = REST_ZOOM;
+    this.#apply(true);
+  }
+
   dragInput({ type, id = 'hand', x = 0, y = 0, time = performance.now(), panelFace: startFace = null } = {}) {
     if (type === 'start') {
       if (this.drag) {
@@ -168,6 +188,7 @@ export class SpaceController {
       const now = Date.now();
       this.#advance(now);
       this.#pause();
+      this.#land();
       this.velocity = { x: 0, y: 0 };
       this.inertia = false;
       this.drag = {
@@ -245,7 +266,7 @@ export class SpaceController {
 
     // Tapping away is the touch equivalent of Shift+Escape, which phones do not have.
     if (type === 'end' && !moved && this.focused !== null) {
-      this.release();
+      this.leave();
       return true;
     }
 
@@ -344,7 +365,7 @@ export class SpaceController {
   }
 
   #schedule() {
-    if (this.frame || this.drag || this.focused !== null || !this.zeroGravity || !this.windowActive || !Math.hypot(this.velocity.x, this.velocity.y)) return;
+    if (this.frame || this.glide || this.drag || this.focused !== null || !this.zeroGravity || !this.windowActive || !Math.hypot(this.velocity.x, this.velocity.y)) return;
     this.rig.classList.add('is-moving');
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
@@ -383,13 +404,45 @@ export class SpaceController {
     });
   }
 
-  #apply(animated = false) {
-    this.rig.style.transition = animated ? 'transform 420ms cubic-bezier(.2,.9,.2,1), filter 160ms ease' : 'filter 160ms ease';
-    this.rig.style.setProperty('--rx', `${this.rotation.x}deg`);
-    this.rig.style.setProperty('--ry', `${this.rotation.y}deg`);
-    this.rig.style.setProperty('--scale', String(this.zoom));
-    this.onMove(this.rotation);
-    if (!this.frame && !this.drag && !Math.hypot(this.velocity.x, this.velocity.y)) this.rig.classList.remove('is-moving');
+  #apply(glide = false) {
+    if (this.glide) cancelAnimationFrame(this.glide);
+    this.glide = 0;
+    const to = { ...this.rotation, zoom: this.zoom };
+    if (glide && !this.still) this.#glide(this.shown, to);
+    else this.#show(to);
+    if (!this.frame && !this.glide && !this.drag && !Math.hypot(this.velocity.x, this.velocity.y)) this.rig.classList.remove('is-moving');
+  }
+
+  // A frame at a time rather than a CSS transition: the light and the lines around the cube
+  // are drawn from the same numbers, and have to be where it is.
+  #glide(from, to) {
+    const began = performance.now();
+    this.rig.classList.add('is-moving');
+    const step = (now) => {
+      const left = (1 - clamp((now - began) / GLIDE_MS, 0, 1)) ** 4;
+      const between = (key) => to[key] + (from[key] - to[key]) * left;
+      this.glide = left ? requestAnimationFrame(step) : 0;
+      this.#show({ x: between('x'), y: between('y'), zoom: between('zoom') });
+      if (!left) this.rig.classList.remove('is-moving');
+    };
+    this.glide = requestAnimationFrame(step);
+  }
+
+  // A hand on the cube takes it from where it is, not from where it was going.
+  #land() {
+    if (!this.glide) return;
+    cancelAnimationFrame(this.glide);
+    this.glide = 0;
+    this.rotation = { x: this.shown.x, y: this.shown.y };
+    this.zoom = this.shown.zoom;
+  }
+
+  #show(pose) {
+    this.shown = pose;
+    this.rig.style.setProperty('--rx', `${pose.x}deg`);
+    this.rig.style.setProperty('--ry', `${pose.y}deg`);
+    this.rig.style.setProperty('--scale', String(pose.zoom));
+    this.onMove(pose);
   }
 }
 

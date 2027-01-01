@@ -161,7 +161,7 @@ tests/           smoke.mjs, the end-to-end check
 - Type directly into the focused terminal
 - Pinch or scroll to zoom
 - Move the pointer to nudge the cube's drift
-- Adjust the number of faces, their opacity, or the drift in Settings
+- Choose a look (Hairline, Graphite, Lantern or Clear), the number of faces, or the drift in Settings
 - Turn on Air swipe in Settings (where WebGPU is available), raise an open hand, and swipe to move between faces
 - Tap away from the cube, or press `Shift+Esc`, to release focus — plain `Esc` belongs to the terminal
 

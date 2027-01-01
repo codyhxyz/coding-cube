@@ -7,18 +7,27 @@ import { FitAddon } from '/vendor/addon-fit.mjs';
 import { WebglAddon } from '/vendor/addon-webgl.mjs';
 import { Terminal } from '/vendor/xterm.mjs';
 import { FACETS } from './facets.js';
+import { currentLook, onLook } from './looks.js';
+
+// Coding agents say this for as long as they are busy, and take it away when it is your turn.
+const BUSY = 'esc to interrupt';
+// They also redraw, and for a moment neither is on the screen.
+const SETTLED_MS = 1200;
 
 export class TerminalFleet {
   // The transport is what a face is actually plugged into: today's loopback/Tailscale
   // WebSocket, or an AgentCore shell. It owns opening a face and encoding a resize,
   // which is the whole difference between the two.
-  constructor({ slot = 0, onConnection = () => {}, onCtrlChange = () => {}, commands = {}, transport } = {}) {
+  constructor({ slot = 0, onConnection = () => {}, onCtrlChange = () => {}, onWaiting = () => {}, onPaint = () => {}, commands = {}, transport } = {}) {
     this.slot = slot;
     this.transport = transport || createOriginTransport();
     this.entries = new Map();
     this.resizeObserver = new ResizeObserver(() => this.fitAll());
     this.onConnection = onConnection;
     this.onCtrlChange = onCtrlChange;
+    this.onWaiting = onWaiting;
+    this.onPaint = onPaint;
+    onLook(() => this.#dress());
     this.commands = commands;
     this.focusedFace = null;
     this.ctrlArmed = false;
@@ -67,11 +76,10 @@ export class TerminalFleet {
         cursorBlink: true,
         convertEol: true,
         scrollback: 5000,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
         fontSize: 12,
         lineHeight: 1.12,
         allowTransparency: true,
-        theme: terminalTheme(facet),
+        ...lettering(),
       });
 
       const prompts = new Set();
@@ -108,18 +116,27 @@ export class TerminalFleet {
       } catch (error) {
         console.warn(`WebGL renderer unavailable for ${facet.name}; using xterm fallback`, error);
       }
-      const entry = { facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null };
+      const entry = { facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null, busy: false, waiting: false, settling: 0 };
       this.entries.set(facet.face, entry);
+      term.onBell(() => this.#setWaiting(entry, true));
+      term.onWriteParsed(() => this.#listen(entry));
+      // xterm has just drawn, and its canvas is only readable until the browser paints.
+      term.onRender(() => {
+        const canvas = host.querySelector('.xterm-screen canvas:not(.xterm-link-layer)');
+        if (canvas) this.onPaint(facet.face, canvas);
+      });
       this.resizeObserver.observe(host);
       if (this.attached && isPageActive()) this.#connect(entry);
       else this.#openLocalShell(entry);
     }
+    this.#dress();
   }
 
   focus(face) {
     const entry = this.entries.get(face);
     if (!entry) return;
     this.focusedFace = face;
+    this.#setWaiting(entry, false);
     // Synchronous, inside the tap gesture: iOS only raises the soft keyboard
     // for a focus() that still carries user activation.
     entry.term.focus();
@@ -174,10 +191,57 @@ export class TerminalFleet {
   }
 
   setWindowActive(active) {
+    const reading = this.entries.get(this.focusedFace);
+    if (active && reading) this.#setWaiting(reading, false);
     for (const entry of this.entries.values()) {
       entry.term.options.cursorBlink = active;
       if (this.attached && active && !entry.ws) this.#connect(entry);
     }
+  }
+
+  /** Asks every terminal to draw itself again, for whoever wants onPaint. */
+  repaint() {
+    for (const { term } of this.entries.values()) term.refresh(0, term.rows - 1);
+  }
+
+  // The typeface has to be here before xterm measures it, or every column is the width of
+  // some other one.
+  async #dress() {
+    const { id, font, weight, bold } = currentLook();
+    await Promise.all([weight, bold].map((each) => document.fonts.load(`${each} 12px "${font}"`)));
+    if (id !== currentLook().id) return;
+    for (const { term } of this.entries.values()) Object.assign(term.options, lettering());
+    this.fitAll();
+    this.repaint();
+  }
+
+  // An agent that was busy and no longer is has stopped for a person.
+  #listen(entry) {
+    const { active } = entry.term.buffer;
+    let busy = false;
+    for (let row = 0; row < entry.term.rows && !busy; row += 1) {
+      busy = Boolean(active.getLine(active.baseY + row)?.translateToString(true).includes(BUSY));
+    }
+    if (busy) {
+      clearTimeout(entry.settling);
+      entry.settling = 0;
+      entry.busy = true;
+      this.#setWaiting(entry, false);
+    } else if (entry.busy && !entry.settling) {
+      entry.settling = setTimeout(() => {
+        entry.settling = 0;
+        entry.busy = false;
+        this.#setWaiting(entry, true);
+      }, SETTLED_MS);
+    }
+  }
+
+  // The face somebody is at has their attention already, unless they are in another window.
+  #setWaiting(entry, waiting) {
+    const next = waiting && !(entry.facet.face === this.focusedFace && isPageActive());
+    if (next === entry.waiting) return;
+    entry.waiting = next;
+    this.onWaiting([...this.entries.values()].filter((each) => each.waiting).map((each) => each.facet.face));
   }
 
   // A soft keyboard has no Ctrl, so the accessory row arms it and the next
@@ -356,25 +420,12 @@ function jumpPrompt(term, prompts, direction) {
   else if (direction > 0 && !atBottom) term.scrollToBottom();
 }
 
-function terminalTheme(facet) {
+function lettering() {
+  const { font, weight, bold, theme } = currentLook();
   return {
-    ...facet.theme,
-    selectionBackground: '#ffffff2e',
-    black: '#020617',
-    red: '#fb7185',
-    green: '#34d399',
-    yellow: '#facc15',
-    blue: '#60a5fa',
-    magenta: '#c084fc',
-    cyan: '#22d3ee',
-    white: '#e5e7eb',
-    brightBlack: '#64748b',
-    brightRed: '#fda4af',
-    brightGreen: '#86efac',
-    brightYellow: '#fde68a',
-    brightBlue: '#93c5fd',
-    brightMagenta: '#d8b4fe',
-    brightCyan: '#67e8f9',
-    brightWhite: '#ffffff',
+    fontFamily: `"${font}", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`,
+    fontWeight: weight,
+    fontWeightBold: bold,
+    theme,
   };
 }

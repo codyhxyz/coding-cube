@@ -4,20 +4,40 @@
   font-weight: 300 900;
   font-display: swap;
 }
+@font-face {
+  font-family: "National Park";
+  src: url("/fonts/national-park.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: Overpass;
+  src: url("/fonts/overpass.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Spline Sans Mono";
+  src: url("/fonts/spline-sans-mono.woff2") format("woff2");
+  font-weight: 300 700;
+}
+@font-face {
+  font-family: "Overpass Mono";
+  src: url("/fonts/overpass-mono.woff2") format("woff2");
+  font-weight: 300 700;
+}
+@font-face {
+  font-family: "Commit Mono";
+  src: url("/fonts/commit-mono-400.woff2") format("woff2");
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Commit Mono";
+  src: url("/fonts/commit-mono-700.woff2") format("woff2");
+  font-weight: 700;
+}
 
 :root {
-  color-scheme: dark;
-  --room: oklch(0.1 0.012 255);
-  --ink: oklch(0.95 0.006 255);
-  --ink-soft: oklch(0.75 0.018 255);
-  --sheet: oklch(0.185 0.016 255);
-  --well: oklch(0.245 0.018 255);
-  --line: oklch(0.36 0.02 255);
-  --solid: #4fd89a;
-  --on-solid: #06170e;
-  --bad: #ff9a84;
-  --busy: #f0c76a;
-
   --bar: calc(56px + env(safe-area-inset-top));
   --key-row-h: 52px;
 
@@ -27,11 +47,97 @@
   --rx: -22deg;
   --ry: 34deg;
   --scale: 1;
-  --face-opacity: 1;
 
-  font-family: Rubik, ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--type), ui-sans-serif, system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.45;
+}
+
+/* ---- The four looks ----
+
+   A look is what the cube is made of, the ground it is on, and the interface around it, in
+   one typeface and as few colours as will do. --signal is the one thing that is allowed to
+   stand out, and it always means the same: this face wants you. --print is what happens to a
+   terminal's own colours, which programs pick for a black screen. */
+
+/* A drawing. One ink on one paper, and nothing filled in. */
+:root[data-look="hairline"] {
+  color-scheme: light;
+  --type: "National Park";
+  --room: #cfdce0;
+  --ink: #0a181e;
+  --ink-soft: #3d5058;
+  --sheet: #dde7ea;
+  --well: #cbd8dc;
+  --line: #93a5ab;
+  --solid: #0a181e;
+  --on-solid: #e4edf0;
+  --bad: #a3200f;
+  --busy: #7a5200;
+  --signal: #0a181e;
+  --print: invert(1) hue-rotate(180deg);
+  --corner: 0px;
+  --lift: 0 0 0 1px var(--ink);
+}
+
+/* A dark block in a dark room. app/room.js lights both. */
+:root[data-look="graphite"] {
+  color-scheme: dark;
+  --type: Overpass;
+  --room: #1c1c1c;
+  --ink: #ececec;
+  --ink-soft: #a9a9a9;
+  --sheet: #2b2b2b;
+  --well: #383838;
+  --line: #5a5a5a;
+  --solid: #ececec;
+  --on-solid: #1c1c1c;
+  --bad: #ff9a84;
+  --busy: #ffc768;
+  --signal: #ffc768;
+  --print: saturate(0.62);
+  --corner: 4px;
+  --lift: 0 18px 50px -12px rgb(0 0 0 / 0.6);
+}
+
+/* Paper with a lamp inside. The words are ink, and stop the light. */
+:root[data-look="lantern"] {
+  color-scheme: dark;
+  --type: Rubik;
+  --room: #040302;
+  --ink: #f6e9d8;
+  --ink-soft: #b3a38f;
+  --sheet: #1b1510;
+  --well: #2a211a;
+  --line: #57483a;
+  --solid: #ffd9a3;
+  --on-solid: #241405;
+  --bad: #ff9a84;
+  --busy: #ffb04d;
+  --signal: #e2401b;
+  --print: invert(1) hue-rotate(180deg) brightness(0.8);
+  --corner: 9px;
+  --lift: 0 18px 50px -12px rgb(0 0 0 / 0.6);
+}
+
+/* Solid glass. app/room.js draws the block; the words lie on its surface. */
+:root[data-look="clear"] {
+  color-scheme: dark;
+  --type: Rubik;
+  --room: #010203;
+  --ink: #eef3fa;
+  --ink-soft: #98a4b3;
+  --sheet: #10151b;
+  --well: #1c232c;
+  --line: #3a4652;
+  --solid: #eef3fa;
+  --on-solid: #0b1016;
+  --bad: #ff9a84;
+  --busy: #ffb04d;
+  --signal: #ff9440;
+  --print: none;
+  --corner: 9px;
+  --lift: 0 18px 50px -12px rgb(0 0 0 / 0.6);
 }
 
 * { box-sizing: border-box; }
@@ -65,7 +171,7 @@ a { color: inherit; text-underline-offset: 3px; }
   min-height: 38px;
   padding: 0 14px;
   border: 1.5px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--corner);
   background: transparent;
   font-size: 0.9375rem;
   font-weight: 500;
@@ -160,39 +266,56 @@ a { color: inherit; text-underline-offset: 3px; }
   min-height: 38px;
   padding: 8px 14px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--corner);
   background: transparent;
   color: var(--ink-soft);
   font-size: 0.9375rem;
   text-align: left;
 }
 .port-button::before { content: attr(data-index); min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; opacity: 0.7; }
-.port-button strong { font-weight: 500; }
 @media (hover: hover) {
   .port-button:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); color: var(--ink); }
 }
 .port-button.is-active { background: var(--solid); color: var(--on-solid); }
+.port-button.is-waiting:not(.is-active) { color: var(--signal); }
+
+/* Hairline has no list. app/lines.js lays each name along a line of its face, and a face
+   with no line in view keeps its name out of sight until the keyboard gets to it. */
+[data-look="hairline"] .dock { position: static; transform: none; padding: 0; background: none; }
+[data-look="hairline"] .port-button {
+  position: fixed;
+  top: 0;
+  left: 0;
+  gap: 0.5em;
+  min-height: 32px;
+  padding: 0 8px;
+  background: none;
+  color: var(--ink);
+  font-size: 1.0625rem;
+  line-height: 32px;
+  white-space: nowrap;
+  transform-origin: 0 0;
+}
+[data-look="hairline"] .port-button::before { content: attr(data-index); min-width: 0; opacity: 1; }
+[data-look="hairline"] .port-button.is-waiting { font-weight: 700; }
+[data-look="hairline"] .port-button.is-adrift { transform: translate(calc(50vw - 50%), calc(100vh - 48px)) !important; }
+[data-look="hairline"] .port-button.is-adrift:not(:focus-visible) { opacity: 0; pointer-events: none; }
 
 /* ---- The cube ---- */
 
-/* Its own colours. Restyling the interface must not repaint the cube. */
-.viewport {
-  --ink: oklch(0.94 0.008 255);
-  --muted: oklch(0.69 0.02 255);
-  --line: oklch(0.3 0.018 255);
-  --line-strong: oklch(0.44 0.025 255);
-  --signal: oklch(0.77 0.14 155);
-}
-
-.shader-field { position: fixed; inset: 0; width: 100%; height: 100%; }
+/* Behind the cube, and over it. Neither is ever in the way of a hand. */
+.room,
+.lines { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.lines { color: var(--signal); }
+:root:not([data-look="graphite"], [data-look="clear"]) .room { display: none; }
 
 .viewport {
   position: fixed;
   inset: calc(56px + env(safe-area-inset-top)) 0 0;
   display: grid;
   place-items: center;
-  perspective: 3400px;
-  perspective-origin: 50% 49%;
+  /* DEPTH in app/solid.js: what is drawn around the cube is seen from the same place. */
+  perspective: calc(var(--cube) * 4.4);
   touch-action: none;
 }
 
@@ -221,7 +344,6 @@ a { color: inherit; text-underline-offset: 3px; }
   height: var(--cube);
   transform: rotateX(var(--rx)) rotateY(var(--ry)) scale3d(var(--zoom), var(--zoom), var(--zoom));
   transform-style: preserve-3d;
-  transition: filter 180ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 .rig.is-moving { will-change: transform; }
 
@@ -229,63 +351,36 @@ a { color: inherit; text-underline-offset: 3px; }
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-rows: 36px 1fr;
-  gap: 8px;
-  padding: 9px;
+  /* The margin is where a look draws: a line, a light, the fold of the paper. */
+  padding: calc(var(--cube) * 0.046);
   /* No overflow: hidden. On a preserve-3d element Chrome flattens it, and the flattened
      face stops being hit-testable: a click on a focused face landed on the viewport and
      released it (measured, on the live site too). A face is a whole Herdr window now,
-     driven by clicks on its tabs, sidebar and panes, so the click has to arrive. Nothing
-     inside overflows the padding; only the 8px corners were ever clipped. */
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: oklch(0.16 0.016 255 / var(--face-opacity));
+     driven by clicks on its tabs, sidebar and panes, so the click has to arrive. */
   backface-visibility: hidden;
   transform-style: preserve-3d;
 }
+[data-look="hairline"] .panel { background: var(--room); }
+[data-look="graphite"] .panel { background: var(--shade, #333); }
 
-.panel header {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--line);
-  color: var(--ink);
-  font: 650 0.68rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+/* One bulb at the middle of the cube. The colours are its light falling off across a flat
+   sheet; reading a face evens it out. */
+[data-look="lantern"] .panel,
+[data-look="lantern"] .panel::before {
+  background: url("/paper.webp") 0 0 / 100% 100%, radial-gradient(circle farthest-corner, var(--glow));
+  box-shadow: inset 0 0 0 calc(var(--cube) * 0.008) rgb(60 20 4 / 0.16);
 }
-
-.panel header span { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.panel header strong,
-.panel header i { flex: none; }
-.panel header i {
-  display: inline-block;
-  width: 6px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--muted);
-}
+[data-look="lantern"] .panel { --glow: #f6eaca, #f5e7c8, #f2e1c3, #ebd8ba, #e0caac, #d4ba9c, #c9ab8d, #c09e7f, #b79373, #b08a6a, #ab8362; }
+[data-look="lantern"] .panel::before { content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity 300ms; --glow: #f2e2c4, #f2e1c3, #f0dfc1, #eddbbd, #ead6b9, #e6d1b4, #e2ccaf, #dfc8ab, #dcc4a7, #dac2a4, #d8bfa1; }
+[data-look="lantern"] .panel.is-focused::before { opacity: 1; }
 
 .terminal-surface {
   position: relative;
-  z-index: 1;
   min-width: 0;
   min-height: 0;
-  padding: 8px;
   overflow: hidden;
-  border: 1px solid oklch(0.24 0.014 255);
-  border-radius: 5px;
-  background: oklch(0.085 0.008 255 / calc(var(--face-opacity) * 0.97));
+  filter: var(--print);
   pointer-events: none;
-}
-
-.panel.is-focused {
-  border-color: var(--signal);
-  outline: 2px solid oklch(0.77 0.14 155 / 0.3);
-  outline-offset: 3px;
 }
 .panel.is-focused .terminal-surface { pointer-events: auto; }
 /* Let touch pan the scrollback on the focused face; the cube keeps the rest. */
@@ -293,10 +388,6 @@ a { color: inherit; text-underline-offset: 3px; }
 .panel.is-focused .terminal-surface .xterm,
 .panel.is-focused .terminal-surface .xterm-screen,
 .panel.is-focused .terminal-surface .xterm-viewport { touch-action: pan-y; }
-/* No empty state: every face runs a real terminal whether or not a computer
-   is attached, so nothing is painted over the top of them. */
-.rig.is-translucent .panel { backface-visibility: visible; }
-
 /* Each panel carries only its own angle; the shape of the prism lives here. At four
    sides the sides resolve to 0deg, 90deg, 180deg and -90deg at --half — the six
    transforms this rule replaced, value for value. */
@@ -310,7 +401,7 @@ a { color: inherit; text-underline-offset: 3px; }
    never depends on the count, so the caps stay at --half either way. */
 .panel--cap {
   inset: calc((var(--cube) - var(--cap-size, var(--cube))) / 2);
-  padding: calc(9px + var(--cap-padding, 0px));
+  padding: calc(var(--cube) * 0.046 + var(--cap-padding, 0px));
   clip-path: var(--cap-clip, none);
   transform: rotateX(var(--panel-angle, 90deg)) translateZ(var(--half));
 }
@@ -319,6 +410,9 @@ a { color: inherit; text-underline-offset: 3px; }
 .xterm-screen,
 .xterm-viewport { height: 100%; }
 .xterm { width: 100%; user-select: text; }
+/* xterm.css and its theme both paint a ground. The face is the ground. */
+.xterm .xterm-viewport,
+.xterm .xterm-scrollable-element { background: none !important; }
 .xterm .xterm-viewport { scrollbar-width: thin; }
 
 /* ---- Sheets ---- */
@@ -332,10 +426,10 @@ a { color: inherit; text-underline-offset: 3px; }
   padding: 18px 20px 22px;
   overflow-y: auto;
   border: 0;
-  border-radius: 16px;
+  border-radius: calc(var(--corner) * 1.75);
   background: var(--sheet);
   color: var(--ink);
-  box-shadow: 0 18px 50px -12px rgb(0 0 0 / 0.6);
+  box-shadow: var(--lift);
   font-size: 0.9375rem;
 }
 .sheet > header { display: flex; align-items: center; justify-content: space-between; margin: -4px -8px 10px 0; }
@@ -345,12 +439,12 @@ a { color: inherit; text-underline-offset: 3px; }
 .fine,
 .sheet small { color: var(--ink-soft); font-size: 0.8125rem; }
 
-.message { display: block; margin-bottom: 12px; padding: 10px 12px; border-radius: 9px; background: var(--well); }
+.message { display: block; margin-bottom: 12px; padding: 10px 12px; border-radius: var(--corner); background: var(--well); }
 .message:empty { display: none; }
 .direct { display: block; margin: -4px 0 14px; }
 
 .host-list { display: grid; gap: 2px; margin: 0 -10px; padding: 0; list-style: none; }
-.host-list li { display: flex; align-items: center; gap: 6px; padding-right: 10px; border-radius: 10px; }
+.host-list li { display: flex; align-items: center; gap: 6px; padding-right: 10px; border-radius: var(--corner); }
 .host-list li.is-current { background: var(--well); }
 .host-list li > button:first-child {
   display: flex;
@@ -361,7 +455,7 @@ a { color: inherit; text-underline-offset: 3px; }
   min-height: 52px;
   padding: 8px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--corner);
   background: transparent;
   text-align: left;
 }
@@ -385,7 +479,7 @@ a { color: inherit; text-underline-offset: 3px; }
   min-width: 0;
   padding: 9px 12px;
   overflow-x: auto;
-  border-radius: 9px;
+  border-radius: var(--corner);
   background: var(--room);
   white-space: nowrap;
   scrollbar-width: none;
@@ -403,7 +497,7 @@ form input,
   min-height: 42px;
   padding: 0 12px;
   border: 1.5px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--corner);
   background: var(--well);
   color: var(--ink);
   font-size: 1rem;
@@ -412,19 +506,33 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .qr { text-align: center; }
-.qr svg { width: min(200px, 60%); height: auto; margin: 10px 0 6px; border-radius: 8px; }
+.qr svg { width: min(200px, 60%); height: auto; margin: 10px 0 6px; border-radius: var(--corner); }
 .qr code { display: block; overflow-wrap: anywhere; }
 
 .range { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin-top: 16px; }
 .range output { font-variant-numeric: tabular-nums; }
 .range input { grid-column: 1 / -1; width: 100%; height: 24px; margin: 0; accent-color: var(--solid); }
+.looks { margin-top: 4px; }
+.looks div { display: flex; gap: 4px; margin: 8px -10px 0; }
+.looks button {
+  flex: 1;
+  min-height: 40px;
+  padding: 0 6px;
+  border: 1.5px solid transparent;
+  border-radius: var(--corner);
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+.looks button[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); }
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 18px; }
 .toggle small { display: block; }
 .toggle output { font-size: 0.8125rem; font-weight: 500; }
 .toggle input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--solid); }
 .toggle select { max-width: 200px; }
 .air-swipe-settings[hidden] { display: none; }
-#air-swipe-video { display: none; width: 100%; margin-top: 14px; border-radius: 10px; background: var(--room); transform: scaleX(-1); }
+#air-swipe-video { display: none; width: 100%; margin-top: 14px; border-radius: var(--corner); background: var(--room); transform: scaleX(-1); }
 .has-air-swipe #air-swipe-video { display: block; }
 
 .controls { display: grid; gap: 6px; }
@@ -445,9 +553,9 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   width: min(440px, calc(100vw - 24px));
   max-height: calc(100dvh - var(--bar) - 20px);
   padding: 20px;
-  border-radius: 16px;
+  border-radius: calc(var(--corner) * 1.75);
   background: var(--sheet);
-  box-shadow: 0 18px 50px -12px rgb(0 0 0 / 0.6);
+  box-shadow: var(--lift);
   transform: translate(-50%, -50%);
 }
 .startup:has(.startup-net) {
@@ -463,7 +571,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   gap: 1px;
   padding: 12px 16px;
   border: 1.5px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--corner);
   background: var(--well);
   text-align: left;
 }
@@ -485,7 +593,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   padding: 8px 10px;
   overflow: hidden;
   border: 1.5px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--corner);
   background: var(--room);
   text-align: left;
 }
@@ -527,7 +635,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   min-height: 46px;
   padding: 5px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--corner);
   background: transparent;
   text-align: left;
 }
@@ -573,7 +681,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
 }
 .swipe-ready::after { content: ""; width: 100%; height: 5px; border-radius: 3px; background: var(--solid); }
 .is-swipe-ready .swipe-ready { opacity: 1; }
-.swipe-ready span { padding: 5px 10px; border-radius: 7px; background: var(--sheet); font-size: 0.875rem; font-weight: 500; }
+.swipe-ready span { padding: 5px 10px; border-radius: var(--corner); background: var(--sheet); font-size: 0.875rem; font-weight: 500; }
 
 /* ---- Terminal keys, for a soft keyboard that has none ---- */
 
@@ -595,7 +703,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   min-height: 40px;
   padding: 0 3px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--corner);
   background: var(--sheet);
   font-size: 0.875rem;
   font-weight: 500;
@@ -621,7 +729,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
 @media (min-width: 761px) and (max-width: 1000px) and (min-height: 521px) {
   .intro { left: 0; right: 0; top: var(--bar); bottom: auto; width: auto; text-align: center; }
   .intro h1 { display: none; }
-  .dock { padding: 4px; border-radius: 13px; background: var(--sheet); }
+  .dock { padding: 4px; border-radius: var(--corner); background: var(--sheet); }
 }
 
 @media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
@@ -634,7 +742,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   /* Shrink the cube to whatever the keyboard leaves; the focused face is already
      frontal, so it reads as a flat terminal above the keys. */
   body.is-keyboard {
-    --cube: min(88vw, calc(var(--vvh, 100dvh) - 56px - env(safe-area-inset-top) - var(--key-row-h) - 24px));
+    --cube: min(81vw, calc((var(--vvh, 100dvh) - 56px - env(safe-area-inset-top) - var(--key-row-h) - 8px) / 1.24));
   }
 
   /* The faces become one row along the bottom edge. */
@@ -670,7 +778,7 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
     width: auto;
     max-height: 88dvh;
     padding-bottom: max(22px, env(safe-area-inset-bottom));
-    border-radius: 18px 18px 0 0;
+    border-radius: calc(var(--corner) * 1.75) calc(var(--corner) * 1.75) 0 0;
   }
 }
 
@@ -685,6 +793,8 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   .install { display: none; }
   .on-coarse { display: block; }
   .is-terminal-focused .dock { display: none; }
+  /* The names of the faces that are waiting stay on their lines. */
+  [data-look="hairline"] .is-terminal-focused .dock { display: block; }
 }
 
 @media (prefers-reduced-motion: reduce) {

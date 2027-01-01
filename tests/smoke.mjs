@@ -24,7 +24,8 @@ import {
   MIN_FACE_COUNT as CANONICAL_MIN_FACE_COUNT,
 } from '../public/app/face-count.js';
 import { createLocalShell, splitKeys } from '../public/app/local-shell.js';
-import { buildFacets, frontFace, MAX_FACES, neighbourFace } from '../public/app/facets.js';
+import { DEPTH, solid } from '../public/app/solid.js';
+import { buildFacets, frontFace, MAX_FACES, neighbourFace, setFaceCount } from '../public/app/facets.js';
 import {
   createWorkspaceLifecycle,
   deriveWorkspaceState,
@@ -717,11 +718,18 @@ try {
   const lifecycleModule = await fetch(`${httpBase}/app/workspace.js`);
   assert.equal(lifecycleModule.status, 200, 'the lifecycle module should be served');
 
-  const shader = await fetch(`${httpBase}/app/shader.js`);
-  assert.equal(shader.status, 200, 'custom shader should be served');
-  const shaderSource = await shader.text();
-  assert.match(shaderSource, /gl_FragColor/, 'custom fragment shader should compile in the browser');
-  assert.doesNotMatch(shaderSource, /u_time|devicePixelRatio|prefers-reduced-motion/, 'shader should only redraw on events at DPR 1');
+  const room = await fetch(`${httpBase}/app/room.js`);
+  assert.equal(room.status, 200, 'the room should be served');
+  assert.doesNotMatch(await room.text(), /u_time|requestAnimationFrame|setInterval/, 'the room is drawn when something changed, never on a clock');
+  const looksSource = await (await fetch(`${httpBase}/app/looks.js`)).text();
+  const looks = homeSource.match(/const looks = \[([^\]]*)\]/)[1].match(/\w+/g);
+  assert.deepEqual(looks, ['hairline', 'graphite', 'lantern', 'clear'], 'the page picks a look before it paints');
+  for (const look of looks) {
+    assert.match(looksSource, new RegExp(`^  ${look}: \\{ name: `, 'm'), `${look} needs its terminal colours`);
+    assert.ok(styles.includes(`:root[data-look="${look}"] {`), `${look} needs its ground and its inks`);
+  }
+  assert.equal((await fetch(`${httpBase}/paper.webp`)).headers.get('content-type'), 'image/webp', 'the lantern is made of paper');
+  checkSolid(Number(styles.match(/perspective: calc\(var\(--cube\) \* ([\d.]+)\)/)[1]));
 
   for (const asset of ['xterm.mjs', 'addon-attach.mjs', 'addon-webgl.mjs']) {
     const response = await fetch(`${httpBase}/vendor/${asset}`);
@@ -1963,11 +1971,12 @@ function checkTwoInputSpace() {
     space.bind();
     space.setZeroGravity(false);
     const initialY = space.rotation.y;
+    const initialZoom = space.zoom;
 
     assert.equal(space.dragInput({ type: 'start', id: 'hand-left', x: 0, y: 0, time: 0 }), true);
     assert.equal(space.dragInput({ type: 'start', id: 'hand-right', x: 100, y: 0, time: 10 }), true);
     space.dragInput({ type: 'move', id: 'hand-right', x: 120, y: 0, time: 20 });
-    assert.ok(Math.abs(space.zoom - 1.2) < 1e-12, 'two-hand span should scale the existing zoom');
+    assert.ok(Math.abs(space.zoom - initialZoom * 1.2) < 1e-12, 'two-hand span should scale the existing zoom');
     assert.ok(Math.abs(space.rotation.y - initialY - 2.8) < 1e-12, 'two-hand midpoint should use the existing orbit math');
 
     space.dragInput({ type: 'end', id: 'hand-left', time: 30 });
@@ -1988,6 +1997,12 @@ function checkTwoInputSpace() {
     panelClasses.remove('is-focused');
     const focusedZoom = space.zoom;
     assert.equal(focusedZoom, 1.08, 'focusing should reset oversized cube zoom so the terminal fits the viewport');
+    space.leave();
+    assert.deepEqual([space.focused, space.rotation.x], [null, -22], 'leaving a face should step back until its neighbours show');
+    assert.ok(space.zoom < 1, 'and stand where the whole cube fits');
+    releases = 0;
+    space.focus(0);
+    panelClasses.remove('is-focused');
     let prevented = false;
     listeners.get('wheel')({ target, deltaY: 100, preventDefault() { prevented = true; } });
     assert.equal(space.zoom, focusedZoom, 'focused terminal state should own wheel input even when its DOM class is stale');
@@ -2077,6 +2092,30 @@ function checkSwipeGate() {
   assert.equal(armed.ready(600), true, 'a blurred hand mid-stroke should stay armed briefly');
   assert.equal(armed.ready(601), false, 'lowering the hand disarms');
   assert.deepEqual(stroke(armed, 500, { dx: 0.5, ms: 90, open: false }), ['right'], 'a swipe that starts right after the hand was seen should land');
+}
+
+// What is drawn around the cube is worked out here and the cube itself by the stylesheet, so
+// the numbers have to describe one and the same solid at every face count.
+function checkSolid(perspective) {
+  assert.equal(perspective, DEPTH, 'the lines and the cube should be seen from the same distance');
+  for (const count of [6, 7, 10]) {
+    setFaceCount(count);
+    for (const facet of buildFacets(count)) {
+      const shape = solid({ cube: 500, rx: facet.view.x, ry: facet.view.y, scale: 1 });
+      const seen = shape.faces.filter((face) => face.seen).map((face) => face.face);
+      assert.ok(seen.includes(facet.face), `${facet.name} should be seen square on at ${count} faces`);
+      if (count === 6) assert.deepEqual(seen, [facet.face], `square on, ${facet.name} should be all there is to see of a cube`);
+    }
+    const shape = solid({ cube: 500, rx: -22, ry: 34, scale: 1 });
+    assert.equal(shape.edges.length, 3 * (count - 2), 'every edge of the prism is listed once');
+    for (const face of shape.faces) {
+      for (const corner of face.corners) {
+        const out = corner.reduce((sum, value, axis) => sum + value * face.normal[axis], 0);
+        assert.ok(Math.abs(out - face.distance) < 1e-6, 'a face should be flat, and as far out as it says');
+      }
+    }
+  }
+  setFaceCount(6);
 }
 
 function checkSwipeNeighbours() {

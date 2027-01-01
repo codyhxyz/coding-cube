@@ -1,4 +1,8 @@
 Copyright 2015 The Rubik Project Authors (https://github.com/googlefonts/rubik)
+Copyright 2024 The National Park Project Authors (https://github.com/benhoepner/National-Park)
+Copyright 2022 The Spline Sans Mono Project Authors (https://github.com/SorkinType/SplineSansMono)
+Copyright 2021 The Overpass Project Authors (https://github.com/RedHatOfficial/Overpass)
+Copyright 2023 Commit Mono authors (https://github.com/eigilnikolajsen/commit-mono)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

@@ -20,18 +20,12 @@ export {
   MIN_FACE_COUNT as MIN_FACES,
 } from './face-count.js';
 
-const terminalTheme = {
-  background: 'transparent',
-  foreground: '#e7edf5',
-  cursor: '#64c7e8',
-};
-
 // Crown and Keel hold face indices 4 and 5 at every count, so widening the prism never
 // renames a face or moves an agent onto a different panel — the sides that appear take
 // the unused indices at the end. Face index f is always shell `face-${f + 1}`.
 const CAPS = [
-  { face: 4, name: 'Crown', view: { x: -96, y: 0 }, angle: 90 },
-  { face: 5, name: 'Keel', view: { x: 82, y: 0 }, angle: -90 },
+  { face: 4, name: 'Crown', view: { x: -90, y: 0 }, angle: 90 },
+  { face: 5, name: 'Keel', view: { x: 90, y: 0 }, angle: -90 },
 ];
 
 // The sides in the order they sit around the drum, clockwise from the bow. With four
@@ -64,9 +58,9 @@ export function buildFacets(count = DEFAULT_FACE_COUNT) {
       const angle = normalizeAngle(ring * step);
       // Looking at a panel rotated by angle means turning the rig back by the same
       // amount, which is how Starboard at 90deg has always been viewed from -90deg.
-      return { ...side, theme: terminalTheme, cap: false, ring, angle, view: { x: -8, y: normalizeAngle(-angle) } };
+      return { ...side, cap: false, ring, angle, view: { x: 0, y: normalizeAngle(-angle) } };
     }),
-    ...CAPS.map((cap) => ({ ...cap, theme: terminalTheme, cap: true })),
+    ...CAPS.map((cap) => ({ ...cap, cap: true })),
   ].sort((a, b) => a.face - b.face);
 }
 

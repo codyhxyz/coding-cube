@@ -16,8 +16,9 @@ import { capClipPath, capPadding, capSize, clampFaces, DEFAULT_FACES, FACETS, fr
 import { trackKeyboardInset } from './keyboard-inset.js';
 import { createKeyRow } from './key-row.js';
 import { demoCommands } from './local-shell.js';
+import { chooseLook, currentLook, LOOKS, onLook } from './looks.js';
 import { qrSvg } from './qr.js';
-import { startShader } from './shader.js';
+import { createScene } from './scene.js';
 import { SpaceController } from './space.js';
 import { createStartup } from './startup.js';
 import { TerminalFleet } from './terminals.js';
@@ -28,7 +29,7 @@ const $ = (id) => document.getElementById(id);
 const rig = $('rig');
 const portList = $('port-list');
 const faceCountInput = $('face-count');
-const opacityInput = $('face-opacity');
+const lookChoices = $('look-choices');
 const gravityInput = $('zero-gravity');
 const swipeInput = $('air-swipe');
 const swipeCamera = $('air-swipe-camera');
@@ -42,7 +43,6 @@ const hostDirect = $('host-direct');
 const hostQr = $('host-qr');
 const desktopShells = $('desktop-shells');
 const workspaceLive = $('workspace-live');
-const shader = startShader($('shader-field'));
 // Which Herdr tabs a computer's faces open on. Above the fleet because building the first
 // transport already refers to it.
 const startup = createStartup({
@@ -228,6 +228,14 @@ function transportForHost(host = activeHost()) {
   });
 }
 
+const scene = createScene({
+  rig,
+  viewport: $('viewport'),
+  names: portList,
+  room: $('room'),
+  lines: $('lines'),
+  needsScreens: () => fleet.repaint(),
+});
 const fleet = new TerminalFleet({
   slot: 0,
   transport: transportForHost(),
@@ -241,6 +249,8 @@ const fleet = new TerminalFleet({
     if (open && connectionState !== 'connected') setConnectionState('connected');
   },
   onCtrlChange: (armed) => keyRow.setCtrl(armed),
+  onPaint: (face, canvas) => scene.painted(face, canvas),
+  onWaiting: showWaiting,
   commands: demoCommands(),
 });
 const space = new SpaceController({
@@ -248,7 +258,6 @@ const space = new SpaceController({
   rig,
   onFocus(face) {
     fleet.focus(face);
-    shader.setFocus(face);
     updatePortState(face);
     // The local shell is a real terminal, so the keys matter even unattached.
     if (matchMedia('(pointer: coarse)').matches) {
@@ -256,11 +265,10 @@ const space = new SpaceController({
       keyRow.show();
     }
   },
-  onMove(rotation) {
-    shader.setOrbit(rotation);
+  onMove() {
+    rig.dispatchEvent(new Event('pose'));
   },
   onRelease() {
-    shader.setFocus(null);
     updatePortState(null);
     document.body.classList.remove('is-terminal-focused');
     keyRow.hide();
@@ -271,7 +279,7 @@ const keyRow = createKeyRow({
   element: $('key-row'),
   onKey: (key) => fleet.sendKey(key),
   onCtrl: (armed) => fleet.setCtrlArmed(armed),
-  onRelease: () => space.release(),
+  onRelease: () => space.leave(),
   async onPaste() {
     try {
       fleet.paste(await navigator.clipboard.readText());
@@ -319,13 +327,13 @@ faceCountInput.max = String(MAX_FACES);
 faceCountInput.value = String(faceCount);
 gravityInput.checked = space.zeroGravity;
 showFaceCount(faceCount);
-showOpacity();
+renderLooks();
+onLook(renderLooks);
 
 faceCountInput.addEventListener('input', () => showFaceCount(clampFaces(faceCountInput.value)));
 // Rebuilt on change, not input: dragging six to ten would otherwise tear the whole
 // fleet down and back up four times on the way, once per step the thumb passes over.
 faceCountInput.addEventListener('change', () => applyFaceCount(faceCountInput.value));
-opacityInput.addEventListener('input', showOpacity);
 gravityInput.addEventListener('change', () => space.setZeroGravity(gravityInput.checked));
 
 // Without WebGPU there is nothing to offer, so the setting is never shown rather than
@@ -810,16 +818,12 @@ function renderFaces() {
     if (facet.cap) setOrClear(panel, '--cap-clip', capClipPath(count, facet.angle));
     panel.setAttribute('aria-label', `${facet.name} terminal`);
 
-    const header = document.createElement('header');
-    header.innerHTML = `
-      <span><i></i><strong>${facet.name}</strong></span>
-    `;
     const surface = document.createElement('div');
     surface.className = 'terminal-surface';
     // TerminalFleet.start() finds its host element by this id and no other way.
     surface.id = `terminal-${facet.face}`;
 
-    panel.append(header, surface);
+    panel.append(surface);
     return panel;
   }));
 }
@@ -833,9 +837,9 @@ function renderPorts() {
     button.dataset.index = String(facet.face + 1);
     button.setAttribute('aria-label', `Focus ${facet.name} terminal`);
     button.setAttribute('aria-pressed', 'false');
-    button.innerHTML = `<span><strong>${facet.name}</strong></span>`;
+    button.append(facet.name);
     button.addEventListener('click', () => {
-      if (space.focused === facet.face) space.release();
+      if (space.focused === facet.face) space.leave();
       else space.focus(facet.face);
     });
     return button;
@@ -905,9 +909,14 @@ function rebuildTerminals() {
   fleet.detach();
   for (const entry of fleet.entries.values()) {
     entry.shell?.dispose();
+    // A browser keeps sixteen of these at once, and takes the room's when a seventeenth is
+    // asked for. Six old ones waiting to be collected and ten new ones are enough to do it.
+    const drawing = entry.term.element?.querySelector('.xterm-screen canvas:not(.xterm-link-layer)')?.getContext('webgl2');
     entry.term.dispose();
+    drawing?.getExtension('WEBGL_lose_context')?.loseContext();
   }
   fleet.entries.clear();
+  showWaiting([]);
   // The old host elements are gone from the DOM; start() re-observes the new ones.
   fleet.resizeObserver.disconnect();
   fleet.openCount = 0;
@@ -923,11 +932,30 @@ function showFaceCount(count) {
   $('face-count-value').value = String(count);
 }
 
-function showOpacity() {
-  const opacity = Number(opacityInput.value);
-  rig.style.setProperty('--face-opacity', opacity);
-  rig.classList.toggle('is-translucent', opacity < 1);
-  $('face-opacity-value').value = `${Math.round(opacity * 100)}%`;
+function renderLooks() {
+  const { id: current, ground } = currentLook();
+  document.querySelector('meta[name="theme-color"]').content = ground;
+  if (!lookChoices.childElementCount) {
+    lookChoices.append(...Object.entries(LOOKS).map(([id, { name }]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.look = id;
+      button.append(name);
+      button.addEventListener('click', () => chooseLook(id));
+      return button;
+    }));
+  }
+  for (const button of lookChoices.children) button.setAttribute('aria-pressed', String(button.dataset.look === current));
+}
+
+// A face that wants somebody says so on the cube and by name.
+function showWaiting(faces) {
+  scene.setWaiting(faces);
+  for (const button of portList.children) {
+    const waiting = faces.includes(Number(button.dataset.face));
+    button.classList.toggle('is-waiting', waiting);
+    button.title = waiting ? 'Waiting for you' : '';
+  }
 }
 
 function updatePortState(face) {
