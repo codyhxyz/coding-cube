@@ -745,7 +745,11 @@ try {
   await rejectsWebSocketOrigin(wsBase);
   const slot0 = await openPty(wsBase, 0, 0);
   const slot1 = await openPty(wsBase, 0, 1);
+  const ownPane = process.env.HERDR_PANE_ID;
+  process.env.HERDR_PANE_ID = 'w1:p1';
   const face4 = await openPty(wsBase, 4, 2);
+  if (ownPane === undefined) delete process.env.HERDR_PANE_ID;
+  else process.env.HERDR_PANE_ID = ownPane;
 
   slot0.input('stty size\r');
   await slot0.waitFor('24 80');
@@ -760,6 +764,8 @@ try {
 
   face4.input('printf "probe:%s:%s\\n" "$CODING_CUBE_FACE" "$CODING_CUBE_SLOT"\r');
   await face4.waitFor('probe:4:2');
+  face4.input('printf "pane:%s:\\n" "${HERDR_PANE_ID-none}"\r');
+  await face4.waitFor('pane:none:');
 
   // A ten-face cube addresses faces 0..9. Before this the grid clamped anything past
   // 5 onto face 5, so faces 7 through 10 would all have shared one terminal.

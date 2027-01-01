@@ -31,6 +31,8 @@ function goTo(search, above = 0) {
 
 // A client inherits these from whatever spawned the gateway, and Herdr refuses to start
 // inside a Herdr pane ("nested herdr is disabled by default").
+// A plain shell must not have them either: it would take itself for the pane the gateway
+// was started in, and the tab rename plugin then names that tab after every face.
 export function herdrWindowEnv(env) {
   const clean = { ...env };
   for (const key of Object.keys(clean)) {

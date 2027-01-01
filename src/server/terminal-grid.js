@@ -230,7 +230,7 @@ export class TerminalGrid {
 
     const herdr = tab === PLAIN_SHELL ? null : this.herdr;
     const env = {
-      ...(this.herdr ? herdrWindowEnv(process.env) : process.env),
+      ...herdrWindowEnv(process.env),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       CODING_CUBE_FACE: String(face),
