@@ -16,6 +16,13 @@ const SLOT_MIN = 0;
 const SLOT_MAX = 3;
 const RESIZE_MAGIC = Buffer.from('CUBE');
 const REDRAW_MS = 60;
+// Bytes waiting for one device. When every device on a face has this much waiting, the
+// program printing is made to wait, as any terminal would make it.
+const PAUSE_AT = 1024 * 1024;
+// One device this far behind another is sent nothing more until it has caught up, and is
+// then shown the face afresh. Above the largest replay, 1M characters of three bytes, so
+// that being shown the face cannot itself put a device behind.
+const SKIP_AT = 4 * 1024 * 1024;
 
 export class TerminalGrid {
   // provision: false is for a host that provisions the Face tabs itself before any face
@@ -130,15 +137,49 @@ export class TerminalGrid {
     session.clients.add(ws);
     ws.on('close', () => {
       session.clients.delete(ws);
+      session.skipped.delete(ws);
       if (!session.clients.size) this.#closeSession(session);
     });
     // A second device on a face that is already open. A shell never redraws itself, so it
     // is shown what was printed; a Herdr window is made to redraw.
-    if (joining) send(ws, session.history ? String(session.history) : HERDR_JOIN);
+    if (joining) this.#send(session, ws, session.history ? String(session.history) : HERDR_JOIN);
     for (const [raw, isBinary] of early) this.#receive(session, ws, raw, isBinary);
     if (joining && !session.history) this.#redraw(session);
 
     return { face, slot, sessionId: session.id };
+  }
+
+  #output(session, chunk) {
+    session.history?.push(chunk);
+    for (const client of session.clients) {
+      if (session.skipped.has(client)) continue;
+      this.#send(session, client, chunk);
+      if (client.bufferedAmount > SKIP_AT) session.skipped.add(client);
+    }
+    // Never for one slow device alone: a phone that stops reading must not freeze the
+    // laptop beside it. And never with nobody left: a program prints as it exits, and one
+    // whose terminal is not read again hangs there, holding the terminal open.
+    if (session.clients.size && [...session.clients].every((client) => client.bufferedAmount > PAUSE_AT)) session.pty.pause();
+  }
+
+  #send(session, client, text) {
+    if (client.readyState !== client.OPEN) return;
+    client.send(text, () => this.#sent(session, client));
+  }
+
+  #sent(session, client) {
+    // A backlog can finish long after its device or its terminal has gone.
+    if (client.readyState !== client.OPEN || this.sessions.get(session.id) !== session) return;
+    if (session.skipped.has(client) && client.bufferedAmount === 0) {
+      session.skipped.delete(client);
+      // A full reset first: what it missed may have been anything.
+      if (session.history) this.#send(session, client, `\x1bc${session.history}`);
+      else {
+        this.#send(session, client, HERDR_JOIN);
+        this.#redraw(session);
+      }
+    }
+    if (client.bufferedAmount < PAUSE_AT / 2) session.pty.resume();
   }
 
   #receive(session, ws, raw, isBinary) {
@@ -169,10 +210,15 @@ export class TerminalGrid {
       return;
     }
     try {
-      session.pty.resize(cols, rows);
+      this.#resize(session, cols, rows);
     } catch (error) {
       send(ws, `\r\n\x1b[31m${error.message}\x1b[0m\r\n`);
     }
+  }
+
+  // node-pty resizes by descriptor number, and a closed one is soon another face's.
+  #resize(session, cols, rows) {
+    if (session.open) session.pty.resize(cols, rows);
   }
 
   // Herdr repaints everything and restates its mouse, paste and focus modes when its size
@@ -184,7 +230,7 @@ export class TerminalGrid {
     const { cols, rows } = session.pty;
     session.redraw = { cols, rows };
     try {
-      session.pty.resize(cols, rows - 1);
+      this.#resize(session, cols, rows - 1);
     } catch {
       // The client is already gone; onExit is about to close this session.
     }
@@ -193,7 +239,7 @@ export class TerminalGrid {
       session.redraw = null;
       if (this.sessions.get(session.id) !== session) return;
       try {
-        session.pty.resize(size.cols, size.rows);
+        this.#resize(session, size.cols, size.rows);
       } catch {
         // As above.
       }
@@ -219,6 +265,8 @@ export class TerminalGrid {
     } catch {
       // PTY may already be dead.
     }
+    // It may have been paused for a device that has just gone; see #output().
+    session.pty.resume();
   }
 
   // The tab is part of which session this is: two browsers that put different tabs on the
@@ -252,16 +300,15 @@ export class TerminalGrid {
       slot,
       pty: term,
       clients: new Set(),
+      skipped: new Set(),
+      open: true,
       history: herdr ? null : new TerminalHistory(),
       redraw: null,
     };
 
-    term.onData((chunk) => {
-      session.history?.push(chunk);
-      for (const client of session.clients) {
-        send(client, chunk);
-      }
-    });
+    term.onData((chunk) => this.#output(session, chunk));
+    // Not onExit, which can come well after the descriptor is closed.
+    term.on('close', () => { session.open = false; });
 
     if (keys) {
       session.steer = steerWindow(face, {
