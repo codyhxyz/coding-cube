@@ -432,8 +432,6 @@ async function connectHost({ requested = false } = {}) {
   // always takes effect and a slow probe never reports on the wrong computer.
   const attempt = ++connectAttempt;
   const wasConnected = connectionState === 'connected';
-  // First, because a newer attempt nobody asked for can replace this one.
-  if (requested) fleet.retryNow();
   try {
     // The cloud's origin is a local minter, not a machine with a gateway on it, so the
     // loopback affordances below are about "this computer" specifically.
@@ -457,6 +455,8 @@ async function connectHost({ requested = false } = {}) {
       }
       return;
     }
+    // Before anything waits, because a newer attempt nobody asked for can replace this one.
+    if (requested) fleet.retryNow();
     if (!cloud && isLoopbackHost()) desktopShells.href = hostHttp('/');
     const plan = connectionPlan();
     if (plan.type === 'mixed-content') {
