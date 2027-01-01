@@ -167,6 +167,10 @@ function labelled(items, label) {
   return items.filter((item, index) => plainLabel(item, index + 1) === label);
 }
 
+export function isHerdrStopped(error) {
+  return `${error?.stdout}${error?.stderr}`.includes('server_not_running');
+}
+
 export function readHerdrSnapshot(executable) {
   return runHerdr(executable, ['api', 'snapshot']);
 }
@@ -224,6 +228,17 @@ export function locateTab(envelope, tabId) {
   if (!target) return null;
   const matches = panes.filter(({ pane_id }) => pane_id.toLowerCase().includes(target.toLowerCase()));
   return { paneId: target, above: matches.findIndex(({ pane_id }) => pane_id === target) };
+}
+
+// The same for a face's own Face N tab, or null when the cube's workspace has none. Unlike
+// selectCubeFaces() it does not mind what the person has done with the tab since.
+export function locateFace(envelope, workspaceLabel, face) {
+  const snapshot = envelope?.result?.snapshot;
+  if (!snapshot) throw new Error('HerdR snapshot is missing');
+  const [workspace] = labelled(snapshot.workspaces, workspaceLabel);
+  const tabs = snapshot.tabs.filter(({ workspace_id }) => workspace_id === workspace?.workspace_id);
+  const [tab] = labelled(tabs, `Face ${face + 1}`);
+  return tab ? locateTab(envelope, tab.tab_id) : null;
 }
 
 // The panes /ping judges: every terminal in the session. A face is a whole Herdr

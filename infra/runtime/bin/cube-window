@@ -25,7 +25,12 @@ async function main() {
   const { createRequire } = await import('node:module');
   const { StringDecoder } = await import('node:string_decoder');
   const pty = createRequire(`${ROOT}/package.json`)('node-pty');
-  const { HERDR_WINDOW_ARGS, herdrWindowEnv, steerWindow, windowSize } = await import(`${ROOT}/src/server/herdr-window.js`);
+  const { HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow, windowSize } = await import(`${ROOT}/src/server/herdr-window.js`);
+  const { DEFAULT_WORKSPACE, locateFace, readHerdrSnapshot } = await import(`${ROOT}/src/server/herdr-state.js`);
+
+  const workspace = process.env.CODING_CUBE_WORKSPACE || DEFAULT_WORKSPACE;
+  const home = locateFace(await readHerdrSnapshot(HERDR), workspace, face - 1);
+  if (!home) throw new Error(`Herdr has no Face ${face} tab`);
 
   const size = () => ({ cols: process.stdout.columns || 90, rows: process.stdout.rows || 28 });
   const { cols, rows } = size();
@@ -40,33 +45,36 @@ async function main() {
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   // A multi-byte character can straddle two reads; the decoder holds the first half back.
   const input = new StringDecoder('utf8');
-  let steer = null;
-  process.stdin.on('data', (data) => {
-    const text = input.write(data);
-    // Held back while the window types its way home — see steerWindow().
-    if (!steer?.typing) child.write(text);
-  });
-  process.stdin.resume();
   child.onData((data) => process.stdout.write(data));
-  const fit = () => {
-    const next = windowSize(steer, size());
+  let steer = null;
+  const fit = (fewer = 0) => {
+    const next = fewer ? size() : windowSize(steer, size());
     try {
-      child.resize(next.cols, next.rows);
+      child.resize(next.cols, next.rows - fewer);
     } catch {
       // The client is already gone; onExit is about to end this process.
     }
   };
-  process.stdout.on('resize', fit);
 
+  // Holds what is typed until the window is on its tab.
   steer = steerWindow(face - 1, {
+    keys: steerToPane(home),
     onData: (listener) => {
       const subscription = child.onData(listener);
       return () => subscription.dispose();
     },
-    write: (keys) => child.write(keys),
-    onDone: fit,
+    write: (text) => child.write(text),
+    shrink: () => fit(1),
+    onDone: () => fit(),
+    // Ends the shell, and the browser opens another.
+    onGiveUp: () => child.kill(),
   });
   fit();
+  process.stdin.on('data', (data) => steer.input(input.write(data)));
+  process.stdin.resume();
+  process.stdout.on('resize', () => {
+    if (!steer.busy) fit();
+  });
 
   child.onExit(({ exitCode, signal }) => {
     if (process.stdin.isTTY) process.stdin.setRawMode(false);

@@ -1,7 +1,8 @@
 import os from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import pty from 'node-pty';
-import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isMissingCubeWorkspace, listHerdrTabs, locateTab, MAX_FACE_COUNT, readHerdrSnapshot, readHerdrState } from './herdr-state.js';
-import { HERDR_JOIN, HERDR_WINDOW_ARGS, herdrWindowEnv, steerKeys, steerToPane, steerWindow, windowSize } from './herdr-window.js';
+import { clampFaceCount, DEFAULT_FACE_COUNT, DEFAULT_WORKSPACE, ensureCubeWorkspace, isHerdrStopped, isMissingCubeWorkspace, listHerdrTabs, locateFace, locateTab, MAX_FACE_COUNT, readHerdrSnapshot, readHerdrState } from './herdr-state.js';
+import { HERDR_JOIN, HERDR_WINDOW_ARGS, herdrWindowEnv, steerToPane, steerWindow, windowSize } from './herdr-window.js';
 import { PLAIN_SHELL } from '../../public/app/herdr.js';
 import { chooseShell, repairDarwinPtyHelper, resolveExecutable } from './shell.js';
 import { TerminalHistory } from './terminal-history.js';
@@ -20,6 +21,11 @@ const EARLY_LIMIT = 1024 * 1024;
 const EARLY_MESSAGE_COST = 256;
 const RESIZE_MAGIC = Buffer.from('CUBE');
 const REDRAW_MS = 60;
+// The page tries again by itself after the first, and waits for a person after the second.
+const NOT_READY = 1013;
+const NOT_WORKING = 1011;
+const START_POLL_MS = 100;
+const START_TRIES = 100;
 // Bytes waiting for one device. When every device on a face has this much waiting, the
 // program printing is made to wait, as any terminal would make it.
 const PAUSE_AT = 1024 * 1024;
@@ -102,21 +108,49 @@ export class TerminalGrid {
   // face's own Face N tab, which this makes if it has to. Only that second case ever
   // creates anything, so a cube opened on existing tabs leaves Herdr as it found it.
   //
-  // Null when there is no such tab. The window still opens — it is a whole Herdr window,
-  // and the person can go anywhere from it.
+  // Null for an ordinary shell. Throws when there is no such tab: a window opened anyway
+  // would be on whatever Herdr last showed, and would be typed into there.
   async #aim(face, tab) {
     if (!this.herdr || tab === PLAIN_SHELL) return null;
+    const locate = async () => {
+      const snapshot = await this.#snapshot();
+      return tab ? locateTab(snapshot, tab) : locateFace(snapshot, this.workspace, face);
+    };
+    let target = await locate();
+    if (!target && !tab) {
+      await this.prepare(face + 1);
+      target = await locate();
+    }
+    if (!target) throw new Error(tab ? 'that Herdr tab is closed' : `Herdr has no Face ${face + 1} tab`);
+    return steerToPane(target);
+  }
+
+  // A Herdr client starts the server when there is none, and that is how it comes up on a
+  // machine where nobody has opened Herdr yet. This one has no viewers, because it opens on
+  // whatever the server brings back, and it goes as soon as the server answers.
+  async #snapshot() {
     try {
-      if (!tab) {
-        await this.prepare(face + 1);
-        return steerKeys(face);
-      }
-      const target = locateTab(await readHerdrSnapshot(this.herdr), tab);
-      if (!target) throw new Error(`tab ${tab} is closed`);
-      return steerToPane(target);
+      return await readHerdrSnapshot(this.herdr);
     } catch (error) {
-      console.error(`face ${face + 1} opens without its tab: ${error.message}`);
-      return null;
+      if (!isHerdrStopped(error)) throw error;
+    }
+    this.starting ??= this.#startHerdr().finally(() => { this.starting = null; });
+    return this.starting;
+  }
+
+  async #startHerdr() {
+    const client = pty.spawn(this.herdr, HERDR_WINDOW_ARGS, { cwd: this.cwd, env: herdrWindowEnv(process.env) });
+    try {
+      for (let tries = START_TRIES; ; tries -= 1) {
+        await sleep(START_POLL_MS);
+        try {
+          return await readHerdrSnapshot(this.herdr);
+        } catch (error) {
+          if (!tries || !isHerdrStopped(error)) throw error;
+        }
+      }
+    } finally {
+      client.kill();
     }
   }
 
@@ -137,13 +171,19 @@ export class TerminalGrid {
       held += raw.length + EARLY_MESSAGE_COST;
       early.push([raw, isBinary]);
       if (held <= EARLY_LIMIT) return;
-      // Part of what was typed is worse than none of it, so nothing is delivered. The page
-      // shows the reason and reconnects.
+      // Part of what was typed is worse than none of it, so nothing is delivered.
       early.length = 0;
       console.error(`face ${face + 1} closed: over ${EARLY_LIMIT} bytes arrived before its terminal opened`);
-      ws.close(1013, 'too much input before the terminal opened');
+      refuse(ws, NOT_READY, 'too much typed too soon');
     });
-    const keys = await this.#aim(face, tab);
+    let keys;
+    try {
+      keys = await this.#aim(face, tab);
+    } catch (error) {
+      console.error(`face ${face + 1} closed before it reached its tab, and what was typed into it is dropped: ${error.message}`);
+      refuse(ws, NOT_READY, tab ? 'its Herdr tab is closed' : 'Herdr is not ready');
+      return null;
+    }
     // A browser that gave up meanwhile has already fired 'close'. Joining now registers a
     // listener that will never run: the PTY leaks, and in AgentCore the phantom client keeps
     // /ping reporting a human at the keyboard.
@@ -199,18 +239,11 @@ export class TerminalGrid {
   }
 
   #receive(session, ws, raw, isBinary) {
-    // A window typing its way home owns its keyboard for that half second; see
-    // steerWindow(). A resize still goes through — it is not input.
-    const steering = session.steer?.typing;
-    if (!isBinary) {
-      if (steering) return;
-      session.pty.write(String(raw));
-      return;
-    }
-
-    if (raw.length !== 8 || !raw.subarray(0, 4).equals(RESIZE_MAGIC)) {
-      if (steering) return;
-      session.pty.write(raw.toString('latin1'));
+    if (!isBinary || raw.length !== 8 || !raw.subarray(0, 4).equals(RESIZE_MAGIC)) {
+      const text = isBinary ? raw.toString('latin1') : String(raw);
+      // A window on its way to its tab holds what is typed until it is there.
+      if (session.steer) session.steer.input(text);
+      else session.pty.write(text);
       return;
     }
 
@@ -222,45 +255,35 @@ export class TerminalGrid {
     }
 
     session.size = { cols, rows };
-    if (session.redraw) return;
+    if (session.redraw || session.steer?.busy) return;
+    this.#fit(session);
+  }
+
+  // The size its devices asked for, or that many rows fewer: see windowSize(). node-pty resizes by descriptor
+  // number, and a closed one is soon another face's.
+  #fit(session, fewer = 0) {
+    if (!session.open) return;
+    const { cols, rows } = fewer ? session.size : windowSize(session.steer, session.size);
     try {
-      this.#fit(session);
-    } catch (error) {
-      send(ws, `\r\n\x1b[31m${error.message}\x1b[0m\r\n`);
+      session.pty.resize(cols, rows - fewer);
+    } catch {
+      // The client is already gone; onExit is about to close this session.
     }
-  }
-
-  #fit(session) {
-    const { cols, rows } = windowSize(session.steer, session.size);
-    this.#resize(session, cols, rows);
-  }
-
-  // node-pty resizes by descriptor number, and a closed one is soon another face's.
-  #resize(session, cols, rows) {
-    if (session.open) session.pty.resize(cols, rows);
   }
 
   // Herdr repaints everything and restates its mouse, paste and focus modes when its size
   // changes, and at no other time a gateway can ask for. So: one row smaller and back, far
   // enough apart that Herdr sees both. A size arriving in between is the one it goes back
   // to; applied at once it could cancel the change before Herdr looked.
+  //
+  // A window still on its way to its tab is about to do this anyway.
   #redraw(session) {
-    if (session.redraw) return;
-    const { cols, rows } = session.pty;
+    if (session.redraw || session.steer?.pending) return;
     session.redraw = true;
-    try {
-      this.#resize(session, cols, rows - 1);
-    } catch {
-      // The client is already gone; onExit is about to close this session.
-    }
+    this.#fit(session, 1);
     setTimeout(() => {
       session.redraw = false;
-      if (this.sessions.get(session.id) !== session) return;
-      try {
-        this.#fit(session);
-      } catch {
-        // As above.
-      }
+      this.#fit(session);
     }, REDRAW_MS).unref();
   }
 
@@ -278,6 +301,8 @@ export class TerminalGrid {
         // Client may already be gone.
       }
     }
+    // Nobody is watching now, so what it prints as it exits must not pause it again.
+    session.clients.clear();
     try {
       session.pty.kill();
     } catch {
@@ -296,7 +321,7 @@ export class TerminalGrid {
 
     const herdr = tab === PLAIN_SHELL ? null : this.herdr;
     const env = {
-      ...(this.herdr ? herdrWindowEnv(process.env) : process.env),
+      ...herdrWindowEnv(process.env),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       CODING_CUBE_FACE: String(face),
@@ -304,9 +329,9 @@ export class TerminalGrid {
       CODING_CUBE_SESSION: id,
     };
 
+    const size = { cols: 90, rows: 28 };
     // A whole Herdr client, not `terminal attach` to one pane: the face is a window with
     // the session's sidebar, tabs and splits in it, and every window keeps its own place.
-    const size = { cols: 90, rows: 28 };
     const term = pty.spawn(
       herdr || this.shell,
       herdr ? HERDR_WINDOW_ARGS : [],
@@ -337,14 +362,12 @@ export class TerminalGrid {
           const subscription = term.onData(listener);
           return () => subscription.dispose();
         },
-        write: (keys) => term.write(keys),
-        onDone: () => {
-          if (session.redraw) return;
-          try {
-            this.#fit(session);
-          } catch {
-            // The client is already gone; onExit is about to close this session.
-          }
+        write: (text) => term.write(text),
+        shrink: () => this.#fit(session, 1),
+        onDone: () => this.#fit(session),
+        onGiveUp: (why, again) => {
+          for (const client of session.clients) refuse(client, again ? NOT_READY : NOT_WORKING, why);
+          this.#closeSession(session);
         },
       });
     }
@@ -367,6 +390,13 @@ function normalizeInteger(value, min, max, fallback = min) {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
   return Math.max(min, Math.min(max, Math.trunc(number)));
+}
+
+// The page prints why on its own shell. The last Herdr window there may have left line
+// wrapping off, which would cut the message short, so the terminal is reset first.
+function refuse(ws, code, why) {
+  send(ws, '\x1bc');
+  ws.close(code, why);
 }
 
 function send(ws, text) {
