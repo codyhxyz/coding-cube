@@ -78,11 +78,11 @@ void main() {
     vec3 p = from + to * t;
     vec3 straight = lamp - p;
     float reach = dot(straight, straight), lit = 0.;
-    vec2 shake = vec2(hash(gl_FragCoord.xy), hash(gl_FragCoord.yx + 37.));
-    // Most of the floor is nowhere near the shadow, and need not ask thirty-six times.
+    // Most of the floor is nowhere near the shadow, and need not ask thirty-six times. No two
+    // points on the lamp line up, so an edge fades in thirty-six steps, finer than a screen shows.
     if (length(p + straight * clamp(-dot(p, straight) / reach, 0., 1.)) > girth) lit = 36.;
     else for (int i = 0; i < 36; i++) {
-      vec2 q = (vec2(float(i % 6), float(i / 6)) + shake) / 6. - .5;
+      vec2 q = fract(vec2(.7548777, .5698403) * float(i) + .5) - .5;
       lit += clear(p, straight + lampX * q.x + lampY * q.y);
     }
     float key = power * max(0., dot(straight, up)) / pow(reach, 1.5) * lit / 36.;
