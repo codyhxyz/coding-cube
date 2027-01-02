@@ -66,9 +66,10 @@
       <p class="on-coarse">These run in your browser. Tap a face to type. Drag to turn the cube.</p>
     </section>
 
-    <aside class="dock" aria-label="Terminal faces">
-      <nav id="port-list" aria-label="Focus a terminal face"></nav>
-    </aside>
+    <!-- The cube, unfolded: where every face is, which one is in front, and which wants you. -->
+    <nav class="net" id="net" aria-label="Faces"></nav>
+    <!-- Hairline's names, which lines.js lays along the edges of the cube. -->
+    <div class="dock" id="port-list" aria-hidden="true"></div>
 
     <div class="swipe-ready" id="swipe-ready" aria-hidden="true"><span id="swipe-hint" hidden>Swipe to change faces</span></div>
 

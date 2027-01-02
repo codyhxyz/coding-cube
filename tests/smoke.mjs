@@ -25,7 +25,7 @@ import {
 } from '../public/app/face-count.js';
 import { createLocalShell, splitKeys } from '../public/app/local-shell.js';
 import { DEPTH, solid } from '../public/app/solid.js';
-import { buildFacets, frontFace, MAX_FACES, neighbourFace, setFaceCount } from '../public/app/facets.js';
+import { buildFacets, frontFace, MAX_FACES, neighbourFace, netArea, setFaceCount } from '../public/app/facets.js';
 import {
   createWorkspaceLifecycle,
   deriveWorkspaceState,
@@ -619,7 +619,8 @@ try {
   assert.match(homeSource, /data-key="ctrl"[^>]*aria-pressed/, 'the sticky ctrl key should report its armed state');
   assert.match(homeSource, /rel="manifest" href="\/manifest\.webmanifest"/, 'the cube should be installable on a phone');
   assert.match(homeSource, /id="desktop-shells" href="http:\/\/127\.0\.0\.1:8064\/"/, 'the desktop-shells action should open the local workspace');
-  assert.match(homeSource, /viewport-fit=cover/, 'mobile layout should respect device safe areas');
+  assert.match(homeSource, /id="net"/, 'the unfolded cube is how you get from face to face');
+assert.match(homeSource, /viewport-fit=cover/, 'mobile layout should respect device safe areas');
   assert.doesNotMatch(homeSource, /<dialog|companion-gate/, 'a missing host must not block the cube with a menu');
   assert.match(homeSource, /id="workspace-live"[^>]*aria-live="polite"/, 'lifecycle changes must be announced without interrupting terminal input');
   assert.match(homeSource, /id="host-policy"/, 'when a workspace sleeps should be stated, not discovered');
@@ -2135,6 +2136,9 @@ function checkSwipeNeighbours() {
   for (const count of [6, 7, 10]) {
     const facets = buildFacets(count);
     const sides = facets.filter((facet) => !facet.cap).sort((a, b) => a.ring - b.ring);
+    const places = new Map(facets.map((facet) => [netArea(facet, sides.length), facet.face]));
+    assert.equal(places.size, count, `every face should have its own square on the map at ${count} faces`);
+    assert.deepEqual([places.get('1 / 2'), places.get('2 / 2'), places.get('3 / 2')], [4, 0, 5], 'the caps fold out above and below the front');
     for (const facet of facets) {
       assert.equal(frontFace(facet.view, facets), facet.face, `looking at ${facet.name} should put it in front at ${count} faces`);
     }

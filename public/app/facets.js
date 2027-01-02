@@ -125,6 +125,12 @@ export function capClipPath(count, angle) {
   return `polygon(${points.join(', ')})`;
 }
 
+// Where a face goes when the cube is unfolded: the front second in the row, with the caps
+// folded out above and below it.
+export function netArea(facet, sides = FACETS.length - CAPS.length) {
+  return facet.cap ? `${facet.angle > 0 ? 1 : 3} / 2` : `2 / ${((facet.ring + 1) % sides) + 1}`;
+}
+
 // The face a swipe brings in, as on a touchscreen: the content follows the hand, so a
 // swipe left slides in the side to the right (one step clockwise round the ring) and a
 // swipe down pulls the Crown in from above. A cap has no ring position of its own, so it

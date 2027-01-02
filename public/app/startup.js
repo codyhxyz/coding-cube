@@ -5,7 +5,7 @@
 // It never blocks. The window floats over a cube that already works, closing it leaves
 // plain shells, and an automated browser is not asked at all — see startMode().
 
-import { FACETS } from './facets.js';
+import { FACETS, netArea } from './facets.js';
 import { PLAIN_SHELL } from './herdr.js';
 
 const STORE_KEY = 'coding-cube.start.v1';
@@ -205,10 +205,7 @@ function buildPanel({ tabs, last, placed, done }) {
         });
         cell.setAttribute('aria-pressed', String(facet.face === armed));
         cell.dataset.fold = facet.cap ? (facet.angle > 0 ? 'up' : 'down') : 'side';
-        // The cube unfolded: the front second in the row, the caps above and below it.
-        cell.style.gridArea = facet.cap
-          ? `${facet.angle > 0 ? 1 : 3} / 2`
-          : `2 / ${((facet.ring + 1) % sides) + 1}`;
+        cell.style.gridArea = netArea(facet);
         return cell;
       }));
 

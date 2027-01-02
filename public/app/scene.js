@@ -7,7 +7,7 @@ import { currentLook, onLook } from './looks.js';
 import { createRoom, shades } from './room.js';
 import { solid, turner } from './solid.js';
 
-export function createScene({ rig, viewport, names, room: roomCanvas, lines: linesCanvas, needsScreens }) {
+export function createScene({ rig, viewport, names, net, room: roomCanvas, lines: linesCanvas, needsScreens }) {
   const lines = createLines(linesCanvas);
   const room = createRoom(roomCanvas, () => { needsScreens(); soon(); });
   const waiting = new Set();
@@ -71,14 +71,16 @@ export function createScene({ rig, viewport, names, room: roomCanvas, lines: lin
   new ResizeObserver(soon).observe(rig);
   window.addEventListener('resize', soon);
   const point = (event) => {
-    const button = event.target.closest?.('.port-button');
+    const button = event.target.closest?.('button');
     const next = button ? Number(button.dataset.face) : null;
     if (next === hovered) return;
     hovered = next;
     soon();
   };
-  for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) {
-    names.addEventListener(type, (event) => point(/out$/.test(type) ? { target: {} } : event));
+  for (const list of [names, net]) {
+    for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) {
+      list.addEventListener(type, (event) => point(/out$/.test(type) ? { target: {} } : event));
+    }
   }
   onLook((look) => {
     if (look.id === 'clear') needsScreens();

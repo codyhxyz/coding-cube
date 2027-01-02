@@ -13,6 +13,8 @@ import { currentLook, onLook } from './looks.js';
 const BUSY = 'esc to interrupt';
 // They also redraw, and for a moment neither is on the screen.
 const SETTLED_MS = 1200;
+// How long a face counts as printing after the last thing it printed.
+const PRINTING_MS = 1200;
 
 const INVERSE = 0x4000000;
 const BACKGROUND = 0x3000000;
@@ -40,7 +42,7 @@ export class TerminalFleet {
   // The transport is what a face is actually plugged into: today's loopback/Tailscale
   // WebSocket, or an AgentCore shell. It owns opening a face and encoding a resize,
   // which is the whole difference between the two.
-  constructor({ slot = 0, onConnection = () => {}, onCtrlChange = () => {}, onWaiting = () => {}, onPaint = () => {}, commands = {}, transport } = {}) {
+  constructor({ slot = 0, onConnection = () => {}, onCtrlChange = () => {}, onWaiting = () => {}, onPrinting = () => {}, onPaint = () => {}, commands = {}, transport } = {}) {
     this.slot = slot;
     this.transport = transport || createOriginTransport();
     this.entries = new Map();
@@ -48,6 +50,7 @@ export class TerminalFleet {
     this.onConnection = onConnection;
     this.onCtrlChange = onCtrlChange;
     this.onWaiting = onWaiting;
+    this.onPrinting = onPrinting;
     this.onPaint = onPaint;
     onLook(() => this.#dress());
     this.commands = commands;
@@ -143,11 +146,14 @@ export class TerminalFleet {
       }
       const entry = {
         facet, term, fit, ws: null, failures: 0, openedAt: 0, shell: null, held: false, commands: { ...this.commands },
-        busy: false, waiting: false, settling: 0,
+        busy: false, waiting: false, settling: 0, printing: 0,
       };
       this.entries.set(facet.face, entry);
       term.onBell(() => this.#setWaiting(entry, true));
-      term.onWriteParsed(() => this.#listen(entry));
+      term.onWriteParsed(() => {
+        this.#listen(entry);
+        this.#print(entry);
+      });
       // xterm has just drawn, and its canvas is only readable until the browser paints.
       term.onRender(() => {
         const canvas = host.querySelector('.xterm-screen canvas:not(.xterm-link-layer)');
@@ -262,6 +268,15 @@ export class TerminalFleet {
         this.#setWaiting(entry, true);
       }, SETTLED_MS);
     }
+  }
+
+  #print(entry) {
+    if (!entry.printing) this.onPrinting(entry.facet.face, true);
+    clearTimeout(entry.printing);
+    entry.printing = setTimeout(() => {
+      entry.printing = 0;
+      this.onPrinting(entry.facet.face, false);
+    }, PRINTING_MS);
   }
 
   // The face somebody is at has their attention already, unless they are in another window.

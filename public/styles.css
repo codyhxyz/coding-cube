@@ -248,45 +248,67 @@ a { color: inherit; text-underline-offset: 3px; }
 }
 .intro p { margin-top: 8px; color: var(--ink-soft); font-size: 0.9375rem; text-wrap: pretty; }
 
-/* ---- The list of faces ---- */
+/* ---- The cube, unfolded ---- */
 
-.dock {
+.net {
+  /* A ten-face drum unfolds twice as wide as a cube, into the same corner. */
+  --cell: min(var(--cell-max, 38px), 220px / var(--sides, 4));
   position: fixed;
-  top: calc(50% + 28px);
-  right: max(14px, env(safe-area-inset-right));
-  transform: translateY(-50%);
+  right: max(24px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template: repeat(3, var(--cell)) / repeat(var(--sides, 4), var(--cell));
+  gap: 3px;
 }
-.dock nav { display: grid; gap: 2px; }
-.port-button {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-height: 38px;
-  padding: 8px 14px;
+.net-face {
+  position: relative;
+  padding: 0;
   border: 0;
-  border-radius: var(--corner);
-  background: transparent;
+  border-radius: min(var(--corner), 4px);
+  background: color-mix(in oklab, var(--ink) 16%, transparent);
   color: var(--ink-soft);
-  font-size: 0.9375rem;
-  text-align: left;
+  font-size: 0.875rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
-.port-button::before { content: attr(data-index); min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; opacity: 0.7; }
+/* Turned towards you, then being typed in, then asking for you. */
+.net-face.is-front { color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.net-face[aria-pressed="true"] { background: var(--solid); color: var(--on-solid); }
+.net-face.is-waiting { background: var(--signal); color: var(--room); font-weight: 700; }
 @media (hover: hover) {
-  .port-button:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); color: var(--ink); }
+  .net-face:hover { box-shadow: inset 0 0 0 1.5px var(--ink); }
 }
-.port-button.is-active { background: var(--solid); color: var(--on-solid); }
-.port-button.is-waiting:not(.is-active) { color: var(--signal); }
+/* Printing right now: a cursor, as on the icon. */
+.net-face.is-printing::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 4px;
+  height: 7px;
+  background: currentColor;
+}
 
-/* Hairline has no list. app/lines.js lays each name along a line of its face, and a face
-   with no line in view keeps its name out of sight until the keyboard gets to it. */
-[data-look="hairline"] .dock { position: static; transform: none; padding: 0; background: none; }
-[data-look="hairline"] .port-button {
+/* A drawing, like its cube: the squares share their lines, and a heavy one is the signal. */
+[data-look="hairline"] .net { gap: 0; }
+[data-look="hairline"] .net-face { margin: 0 -1px -1px 0; border: 1px solid var(--ink); background: var(--room); color: var(--ink); }
+[data-look="hairline"] .net-face[aria-pressed="true"] { background: var(--solid); color: var(--on-solid); }
+[data-look="hairline"] .net-face.is-waiting { box-shadow: inset 0 0 0 4px var(--ink); }
+
+/* ---- Hairline's names ---- */
+
+/* app/lines.js lays each name along a line of its face, and hides one with no line in view. */
+:root:not([data-look="hairline"]) .dock { display: none; }
+.port-button {
   position: fixed;
   top: 0;
   left: 0;
+  display: flex;
+  align-items: baseline;
   gap: 0.5em;
   min-height: 32px;
   padding: 0 8px;
+  border: 0;
   background: none;
   color: var(--ink);
   font-size: 1.0625rem;
@@ -294,10 +316,9 @@ a { color: inherit; text-underline-offset: 3px; }
   white-space: nowrap;
   transform-origin: 0 0;
 }
-[data-look="hairline"] .port-button::before { content: attr(data-index); min-width: 0; opacity: 1; }
-[data-look="hairline"] .port-button.is-waiting { font-weight: 700; }
-[data-look="hairline"] .port-button.is-adrift { transform: translate(calc(50vw - 50%), calc(100vh - 48px)) !important; }
-[data-look="hairline"] .port-button.is-adrift:not(:focus-visible) { opacity: 0; pointer-events: none; }
+.port-button::before { content: attr(data-index); font-variant-numeric: tabular-nums; }
+.port-button.is-waiting { font-weight: 700; }
+.port-button.is-adrift { visibility: hidden; }
 
 /* ---- The cube ---- */
 
@@ -728,46 +749,35 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
 
 /* ---- Small screens ---- */
 
-/* Too narrow for words beside the cube, so they go in one line above it, and the list
-   gets a surface of its own where the cube turns behind it. */
+/* Too narrow for words beside the cube, so they go in one line above it. */
 @media (min-width: 761px) and (max-width: 1000px) and (min-height: 521px) {
   .intro { left: 0; right: 0; top: var(--bar); bottom: auto; width: auto; text-align: center; }
   .intro h1 { display: none; }
-  .dock { padding: 4px; border-radius: var(--corner); background: var(--sheet); }
 }
 
 @media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
   /* svh, not dvh: the dynamic unit tracks the browser chrome collapsing as you
      scroll, which resized the cube mid-gesture. The small viewport is the one
      height that is always actually visible, so the cube holds its shape. */
-  :root { --cube: min(77vw, calc(100svh - 156px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 500px); }
-  .viewport { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  :root { --cube: min(77vw, calc(100svh - 100px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 500px); }
+  .viewport { bottom: env(safe-area-inset-bottom); }
   .is-terminal-focused .viewport { bottom: calc(var(--kb-inset, 0px) + var(--key-row-h)); }
   /* Shrink the cube to whatever the keyboard leaves; the focused face is already
      frontal, so it reads as a flat terminal above the keys. */
   body.is-keyboard {
     --cube: min(81vw, calc((var(--vvh, 100dvh) - 56px - env(safe-area-inset-top) - var(--key-row-h) - 8px) / 1.24));
   }
-
-  /* The faces become one row along the bottom edge. */
-  .dock {
-    inset: auto 0 max(12px, env(safe-area-inset-bottom));
-    padding: 0 max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
-    overflow-x: auto;
-    transform: none;
-    scrollbar-width: none;
-  }
-  .dock nav { display: flex; width: max-content; margin: 0 auto; }
-  /* Names alone, so six of them fit across a phone. */
-  .port-button { min-height: 44px; padding: 11px 10px; }
-  .port-button::before { content: none; }
-  .intro { left: 20px; bottom: calc(72px + env(safe-area-inset-bottom)); width: 180px; }
+  .intro { left: max(20px, env(safe-area-inset-left)); bottom: max(20px, env(safe-area-inset-bottom)); width: 180px; }
 }
 
 @media (max-width: 760px) {
-  .intro { right: 20px; width: auto; text-align: center; }
+  /* Under the cube: the words on the left and the map on the right. */
+  :root { --cube: min(77vw, calc(100svh - 264px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 500px); }
+  .viewport { bottom: calc(164px + env(safe-area-inset-bottom)); }
+  .net { right: max(16px, env(safe-area-inset-right)); }
+  .intro { left: 16px; right: auto; width: min(250px, 100vw - 48px - 4 * 42px); }
   .intro h1 { font-size: 1.125rem; }
-  .intro p { margin-top: 2px; font-size: 0.875rem; }
+  .intro p { margin-top: 4px; font-size: 0.875rem; }
 }
 
 @media (max-width: 520px) {
@@ -796,9 +806,8 @@ form input::placeholder { color: var(--ink-soft); opacity: 0.75; }
   .on-fine,
   .install { display: none; }
   .on-coarse { display: block; }
-  .is-terminal-focused .dock { display: none; }
-  /* The names of the faces that are waiting stay on their lines. */
-  [data-look="hairline"] .is-terminal-focused .dock { display: block; }
+  .net { --cell-max: 42px; }
+  .is-terminal-focused .net { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -12,7 +12,7 @@ import {
   removeHost,
   setActiveHost,
 } from './connection.js';
-import { capClipPath, capPadding, capSize, clampFaces, DEFAULT_FACES, FACETS, frontFace, MAX_FACES, MIN_FACES, neighbourFace, setFaceCount } from './facets.js';
+import { capClipPath, capPadding, capSize, clampFaces, DEFAULT_FACES, FACETS, frontFace, MAX_FACES, MIN_FACES, neighbourFace, netArea, setFaceCount } from './facets.js';
 import { trackKeyboardInset } from './keyboard-inset.js';
 import { createKeyRow } from './key-row.js';
 import { demoCommands } from './local-shell.js';
@@ -28,6 +28,7 @@ import { createWorkspaceLifecycle, describeActivity, sleepPolicy } from './works
 const $ = (id) => document.getElementById(id);
 const rig = $('rig');
 const portList = $('port-list');
+const net = $('net');
 const faceCountInput = $('face-count');
 const lookChoices = $('look-choices');
 const gravityInput = $('zero-gravity');
@@ -232,6 +233,7 @@ const scene = createScene({
   rig,
   viewport: $('viewport'),
   names: portList,
+  net,
   room: $('room'),
   lines: $('lines'),
   needsScreens: () => fleet.repaint(),
@@ -251,6 +253,7 @@ const fleet = new TerminalFleet({
   onCtrlChange: (armed) => keyRow.setCtrl(armed),
   onPaint: (face, canvas) => scene.painted(face, canvas),
   onWaiting: showWaiting,
+  onPrinting: (face, printing) => net.querySelector(`[data-face="${face}"]`)?.classList.toggle('is-printing', printing),
   commands: demoCommands(),
 });
 const space = new SpaceController({
@@ -265,8 +268,9 @@ const space = new SpaceController({
       keyRow.show();
     }
   },
-  onMove() {
+  onMove(pose) {
     rig.dispatchEvent(new Event('pose'));
+    showFront(frontFace(pose));
   },
   onRelease() {
     updatePortState(null);
@@ -829,22 +833,41 @@ function renderFaces() {
   }));
 }
 
+// Every face twice: on the map, and by name for Hairline to lay along the cube's edges. The
+// map is the one a keyboard or a screen reader gets.
 function renderPorts() {
-  portList.replaceChildren(...FACETS.map((facet) => {
+  const go = (facet, className) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'port-button';
+    button.className = className;
     button.dataset.face = String(facet.face);
-    button.dataset.index = String(facet.face + 1);
-    button.setAttribute('aria-label', `Focus ${facet.name} terminal`);
-    button.setAttribute('aria-pressed', 'false');
-    button.append(facet.name);
     button.addEventListener('click', () => {
       if (space.focused === facet.face) space.leave();
       else space.focus(facet.face);
     });
     return button;
+  };
+  net.style.setProperty('--sides', String(FACETS.filter((facet) => !facet.cap).length));
+  net.replaceChildren(...FACETS.map((facet) => {
+    const button = go(facet, 'net-face');
+    button.style.gridArea = netArea(facet);
+    button.setAttribute('aria-label', `Face ${facet.face + 1}, ${facet.name}`);
+    button.setAttribute('aria-pressed', 'false');
+    button.append(String(facet.face + 1));
+    return button;
   }));
+  portList.replaceChildren(...FACETS.map((facet) => {
+    const button = go(facet, 'port-button');
+    button.dataset.index = String(facet.face + 1);
+    button.tabIndex = -1;
+    button.append(facet.name);
+    return button;
+  }));
+}
+
+// The face turned towards you, whether or not you are in it.
+function showFront(face) {
+  for (const button of net.children) button.classList.toggle('is-front', Number(button.dataset.face) === face);
 }
 
 function storedFaceCount() {
@@ -892,6 +915,7 @@ function applyFaceCount(value, { persist = true } = {}) {
   space.release();
   renderFaces();
   renderPorts();
+  showFront(frontFace(space.rotation));
   rebuildTerminals();
 }
 
@@ -949,10 +973,10 @@ function renderLooks() {
   for (const button of lookChoices.children) button.setAttribute('aria-pressed', String(button.dataset.look === current));
 }
 
-// A face that wants somebody says so on the cube and by name.
+// A face that wants somebody says so on the cube, on the map and by name.
 function showWaiting(faces) {
   scene.setWaiting(faces);
-  for (const button of portList.children) {
+  for (const button of [...net.children, ...portList.children]) {
     const waiting = faces.includes(Number(button.dataset.face));
     button.classList.toggle('is-waiting', waiting);
     button.title = waiting ? 'Waiting for you' : '';
@@ -960,11 +984,7 @@ function showWaiting(faces) {
 }
 
 function updatePortState(face) {
-  portList.querySelectorAll('.port-button').forEach((button) => {
-    const active = Number(button.dataset.face) === face;
-    button.classList.toggle('is-active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
+  for (const button of net.children) button.setAttribute('aria-pressed', String(Number(button.dataset.face) === face));
 }
 
 function setOrClear(element, property, value) {
